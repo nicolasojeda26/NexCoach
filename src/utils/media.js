@@ -1,5 +1,5 @@
 // Achica una foto en el navegador antes de guardarla/subirla (las fotos del celular pesan varios MB).
-export async function compressImage(file, { maxSide = 1280, quality = 0.8 } = {}) {
+export async function compressImage(file, { maxSide = 1280, quality = 0.8, png = false } = {}) {
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise((resolve, reject) => {
@@ -13,9 +13,11 @@ export async function compressImage(file, { maxSide = 1280, quality = 0.8 } = {}
     canvas.width = Math.round(img.width * scale);
     canvas.height = Math.round(img.height * scale);
     canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', quality));
-    const name = file.name.replace(/\.[^.]+$/, '') + '.jpg';
-    return new File([blob], name, { type: 'image/jpeg' });
+    // PNG conserva la transparencia (logos); JPG para fotos.
+    const type = png ? 'image/png' : 'image/jpeg';
+    const blob = await new Promise(r => canvas.toBlob(r, type, quality));
+    const name = file.name.replace(/\.[^.]+$/, '') + (png ? '.png' : '.jpg');
+    return new File([blob], name, { type });
   } finally {
     URL.revokeObjectURL(url);
   }

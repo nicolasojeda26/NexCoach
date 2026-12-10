@@ -32,7 +32,8 @@ function playBeep(freq = 880, duration = 0.2) {
   }
 }
 
-export default function RestTimer() {
+// active: true en "Entrenar hoy". Fuera de ahí queda minimizado para no tapar botones.
+export default function RestTimer({ active = true }) {
   const [secondsLeft, setSecondsLeft] = useState(60);
   const [initialDuration, setInitialDuration] = useState(60);
   const [isRunning, setIsRunning] = useState(false);
@@ -41,6 +42,11 @@ export default function RestTimer() {
     () => typeof window !== 'undefined' && (window.matchMedia('(max-width: 1279px)').matches || window.matchMedia('(pointer: coarse)').matches)
   );
   const timerRef = useRef(null);
+  useEffect(() => {
+    if (isRunning) return;
+    const small = window.matchMedia('(max-width: 1279px)').matches || window.matchMedia('(pointer: coarse)').matches;
+    setIsMinimized(!active || small);
+  }, [active]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Cuenta regresiva (sin efectos secundarios dentro del setState).
   useEffect(() => {
@@ -97,7 +103,7 @@ export default function RestTimer() {
           onClick={() => setIsMinimized(false)}
           className={`flex items-center gap-2 px-4 py-2.5 rounded-full shadow-xl border font-bold text-sm transition-all ${
             isRunning
-              ? 'bg-emerald-500 text-slate-950 border-emerald-400 animate-pulse'
+              ? 'bg-emerald-500 text-night border-emerald-400 animate-pulse'
               : 'bg-slate-900/95 text-emerald-400 border-slate-700 hover:border-emerald-500/50'
           }`}
         >
@@ -148,17 +154,17 @@ export default function RestTimer() {
             {isRunning ? (
               <button
                 onClick={handlePause}
-                className="flex-1 flex items-center justify-center gap-2 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition-colors"
+                className="flex-1 flex items-center justify-center gap-2 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-night font-bold text-xs transition-colors"
               >
-                <Pause className="w-4 h-4 fill-slate-950" />
+                <Pause className="w-4 h-4 fill-night" />
                 Pausar
               </button>
             ) : (
               <button
                 onClick={handleStart}
-                className="flex-1 flex items-center justify-center gap-2 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition-colors shadow-lg shadow-emerald-500/20"
+                className="flex-1 flex items-center justify-center gap-2 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-night font-bold text-xs transition-colors shadow-lg shadow-emerald-500/20"
               >
-                <Play className="w-4 h-4 fill-slate-950" />
+                <Play className="w-4 h-4 fill-night" />
                 Iniciar
               </button>
             )}

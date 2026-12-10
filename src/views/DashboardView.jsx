@@ -22,8 +22,15 @@ import {
 import { latestPeriod, formatDate, addDaysISO, todayISO } from '../utils/helpers';
 import Avatar from '../components/Avatar';
 
+import { getHomeCards, getNavModules, getLifts, strengthTotal, getBranding } from '../domain/custom';
 export default function DashboardView({ appState, setCurrentTab, setSelectedVideo, currentRole, onOpenReport, onOpenBadges, onDeleteSession }) {
   const currentStudent = appState.activeStudent;
+  // Qué tarjetas ve el alumno (las elige el profe y el alumno puede ocultar algunas).
+  const cards = getHomeCards(appState.coach, currentStudent);
+  const show = (id) => currentRole === 'coach' || cards.has(id);
+  const enabledTabs = new Set(getNavModules(appState.coach, currentRole).map(m => m.id));
+  const brand = getBranding(appState.coach);
+  const lifts = getLifts(appState.coach);
   const scoped = appState.scoped;
   const progress = appState.progress;
   const totalStudents = appState.students.filter(s => s.status !== 'inactive').length;
@@ -60,8 +67,8 @@ export default function DashboardView({ appState, setCurrentTab, setSelectedVide
   const todayDay = latestMeso?.days?.length ? latestMeso.days[isWeekend ? 0 : dow % latestMeso.days.length] : null;
   const spotlightBlock = todayDay?.blocks?.[0] || null;
   const strengthLogs = scoped.strengthProgression || [];
-  const firstKg = strengthLogs[0]?.totalKilos || 0;
-  const lastKg = strengthLogs[strengthLogs.length - 1]?.totalKilos || 0;
+  const firstKg = strengthLogs.length ? strengthTotal(strengthLogs[0], lifts) : 0;
+  const lastKg = strengthLogs.length ? strengthTotal(strengthLogs[strengthLogs.length - 1], lifts) : 0;
   const kgPct = firstKg > 0 ? Math.round(((lastKg - firstKg) / firstKg) * 100) : 0;
   const lastRpes = sessionsDesc.slice(0, 10).map(l => Number(l.rpe)).filter(Boolean);
   const avgRpe = lastRpes.length ? (lastRpes.reduce((a, b) => a + b, 0) / lastRpes.length).toFixed(1) : '—';
@@ -93,7 +100,7 @@ export default function DashboardView({ appState, setCurrentTab, setSelectedVide
       {/* ============================================================== */}
       {/* MEGAFACHERO HERO BANNER */}
       {/* ============================================================== */}
-      <div className="relative overflow-hidden rounded-3xl border border-volt-neon/30 bg-dark-900 shadow-2xl">
+      <div className="theme-dark relative overflow-hidden rounded-3xl border border-volt-neon/30 bg-dark-900 shadow-2xl">
         {/* Background Image with Dark Mesh Overlay */}
         <div 
           className="absolute inset-0 bg-cover bg-center opacity-25 mix-blend-luminosity scale-105"
@@ -110,7 +117,7 @@ export default function DashboardView({ appState, setCurrentTab, setSelectedVide
         <div className="relative z-10 p-6 sm:p-10 max-w-3xl space-y-4">
           <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-dark-900/90 border border-volt-neon/40 text-volt-neon text-xs font-black shadow-lg shadow-volt-glow/15 tracking-wider uppercase">
             <Zap className="w-3.5 h-3.5 fill-volt-neon" />
-            <span>SISTEMA DE PREPARACIÓN FÍSICA • 2026</span>
+            <span>{brand.tagline?.trim() || 'SISTEMA DE PREPARACIÓN FÍSICA • 2026'}</span>
           </div>
 
           <div>
@@ -126,6 +133,12 @@ export default function DashboardView({ appState, setCurrentTab, setSelectedVide
                 ? `Tenés ${totalStudents} ${totalStudents === 1 ? 'alumno activo' : 'alumnos activos'}. Abajo ves los datos de ${currentStudent.name}; cambiá de alumno con el selector de arriba.`
                 : `Planificación activa de hipertrofia y fuerza. Peso actual: ${currentStudent.currentWeight} kg hacia la meta de ${currentStudent.targetWeight} kg.`}
             </p>
+            {currentRole === 'student' && brand.welcome?.trim() && (
+              <p className="mt-3 px-3.5 py-2.5 rounded-2xl bg-dark-950/70 border border-volt/30 text-xs sm:text-sm text-slate-100 max-w-xl" data-testid="coach-welcome">
+                <span className="block text-[10px] font-black text-volt uppercase tracking-wider mb-0.5">Mensaje de tu profe</span>
+                {brand.welcome}
+              </p>
+            )}
           </div>
 
           {/* Action CTAs */}
@@ -134,7 +147,7 @@ export default function DashboardView({ appState, setCurrentTab, setSelectedVide
               onClick={() => setCurrentTab('workout')}
               className="btn-volt flex items-center gap-2.5 px-6 py-3.5 rounded-2xl text-xs sm:text-sm font-black uppercase tracking-wider"
             >
-              <Dumbbell className="w-4 h-4 fill-slate-950" />
+              <Dumbbell className="w-4 h-4 fill-ink" />
               <span>Entrenar Hoy</span>
               <ArrowRight className="w-4 h-4" />
             </button>
@@ -185,7 +198,7 @@ export default function DashboardView({ appState, setCurrentTab, setSelectedVide
       {/* ============================================================== */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {/* KPI 1: Alumnos o Asistencia */}
-        <div className="p-4 sm:p-5 rounded-3xl bg-dark-900/90 border border-slate-800/90 border-glow-hover flex flex-col justify-between shadow-xl group">
+        {show('stats') && <div className="p-4 sm:p-5 rounded-3xl bg-dark-900/90 border border-slate-800/90 border-glow-hover flex flex-col justify-between shadow-xl group">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
               {currentRole === 'coach' ? 'Atletas Activos' : 'Mi Asistencia'}
@@ -205,10 +218,10 @@ export default function DashboardView({ appState, setCurrentTab, setSelectedVide
                 : `Asistencia últimas 4 semanas: ${progress.attendancePct}%`}
             </p>
           </div>
-        </div>
+        </div>}
 
         {/* KPI 2: Recaudación o Cuota */}
-        <div className="p-4 sm:p-5 rounded-3xl bg-dark-900/90 border border-slate-800/90 border-glow-hover flex flex-col justify-between shadow-xl group">
+        {show('payment') && <div className="p-4 sm:p-5 rounded-3xl bg-dark-900/90 border border-slate-800/90 border-glow-hover flex flex-col justify-between shadow-xl group">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
               {currentRole === 'coach' ? `Caja ${activeMonthName}` : `Cuota ${(studentUnpaid || studentLastPaid)?.monthPeriod.split(' ')[0] || ''}`}
@@ -233,10 +246,10 @@ export default function DashboardView({ appState, setCurrentTab, setSelectedVide
                   : studentLastPaid ? `Abonado vía ${studentLastPaid.method}` : 'Sin cuotas registradas'}
             </p>
           </div>
-        </div>
+        </div>}
 
         {/* KPI 3: Cansancio / RPE */}
-        <div className="p-4 sm:p-5 rounded-3xl bg-dark-900/90 border border-slate-800/90 border-glow-hover flex flex-col justify-between shadow-xl group">
+        {show('stats') && <div className="p-4 sm:p-5 rounded-3xl bg-dark-900/90 border border-slate-800/90 border-glow-hover flex flex-col justify-between shadow-xl group">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
               Fatiga / RPE
@@ -253,10 +266,10 @@ export default function DashboardView({ appState, setCurrentTab, setSelectedVide
               {lastRpes.length ? `Promedio de las últimas ${lastRpes.length} sesiones` : 'Sin sesiones registradas'}
             </p>
           </div>
-        </div>
+        </div>}
 
         {/* KPI 4: Fuerza Total / Kilos Movidos */}
-        <div className="p-4 sm:p-5 rounded-3xl bg-dark-900/90 border border-slate-800/90 border-glow-hover flex flex-col justify-between shadow-xl group">
+        {show('strength') && enabledTabs.has('strength') && <div className="p-4 sm:p-5 rounded-3xl bg-dark-900/90 border border-slate-800/90 border-glow-hover flex flex-col justify-between shadow-xl group">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
               Sobrecarga Total
@@ -273,7 +286,7 @@ export default function DashboardView({ appState, setCurrentTab, setSelectedVide
               <span>{strengthLogs.length > 1 ? `${kgPct >= 0 ? '+' : ''}${kgPct}% vs ${strengthLogs[0].mes}` : 'Cargá registros en Fuerza'}</span>
             </p>
           </div>
-        </div>
+        </div>}
       </div>
 
       {/* ============================================================== */}
@@ -281,7 +294,7 @@ export default function DashboardView({ appState, setCurrentTab, setSelectedVide
       {/* ============================================================== */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left Column: Today's Routine Spotlight */}
-        <div className="lg:col-span-2 space-y-4">
+        {show('today') && <div className="lg:col-span-2 space-y-4" data-home-card="today">
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-lg font-black text-white uppercase tracking-tight flex items-center gap-2">
@@ -327,7 +340,7 @@ export default function DashboardView({ appState, setCurrentTab, setSelectedVide
                     className="flex items-center justify-between p-3.5 rounded-2xl bg-dark-950 border border-slate-800/80 hover:border-slate-700 transition-all group"
                   >
                     <div className="flex items-center gap-3">
-                      <span className="w-7 h-7 rounded-xl bg-slate-800 group-hover:bg-volt-neon group-hover:text-slate-950 text-slate-300 flex items-center justify-center text-xs font-black transition-colors">
+                      <span className="w-7 h-7 rounded-xl bg-slate-800 group-hover:bg-volt-neon group-hover:text-ink text-slate-300 flex items-center justify-center text-xs font-black transition-colors">
                         {idx + 1}
                       </span>
                       <div>
@@ -359,15 +372,15 @@ export default function DashboardView({ appState, setCurrentTab, setSelectedVide
                 onClick={() => setCurrentTab('workout')}
                 className="btn-volt flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider"
               >
-                <Dumbbell className="w-4 h-4 fill-slate-950" />
+                <Dumbbell className="w-4 h-4 fill-ink" />
                 <span>Abrir Sesión en Vivo</span>
               </button>
             </div>
           </div>
-        </div>
+        </div>}
 
         {/* Right Column: Athlete Card & Quick Shortcuts */}
-        <div className="space-y-4">
+        <div className={`space-y-4 ${show('today') ? '' : 'lg:col-span-3'}`}>
           <div className="flex items-center justify-between">
             <h2 className="text-lg font-black text-white uppercase tracking-tight">Ficha del Atleta</h2>
             <button
@@ -394,7 +407,7 @@ export default function DashboardView({ appState, setCurrentTab, setSelectedVide
             </div>
 
             {/* Metrics Dual Pill */}
-            <div className="grid grid-cols-2 gap-2 text-xs">
+            {show('weight') && <div className="grid grid-cols-2 gap-2 text-xs" data-home-card="weight">
               <div className="p-3 rounded-2xl bg-dark-950 border border-slate-800">
                 <span className="text-[10px] text-slate-400 font-bold uppercase block">Peso Actual</span>
                 <span className="text-base font-black text-white mt-0.5 block">{currentStudent.currentWeight} kg</span>
@@ -405,7 +418,7 @@ export default function DashboardView({ appState, setCurrentTab, setSelectedVide
                 <span className="text-base font-black text-white mt-0.5 block">{currentStudent.currentIMC}</span>
                 <span className="text-[10px] text-volt-neon">Objetivo: {currentStudent.targetIMC}</span>
               </div>
-            </div>
+            </div>}
 
             {/* Coach Observation */}
             <div className="p-3.5 rounded-2xl bg-dark-950 border border-slate-800/80 text-xs space-y-1">
@@ -423,12 +436,14 @@ export default function DashboardView({ appState, setCurrentTab, setSelectedVide
               <div className="grid grid-cols-2 gap-2 text-xs">
                 <button
                   onClick={() => setCurrentTab('feedback')}
+                  hidden={!enabledTabs.has('feedback')}
                   className="p-2.5 rounded-xl bg-dark-950 border border-slate-800 hover:border-volt-neon/40 text-left font-bold text-slate-200 hover:text-volt-neon transition-colors"
                 >
                   📹 Videos Alumnos
                 </button>
                 <button
                   onClick={() => setCurrentTab('habits')}
+                  hidden={!enabledTabs.has('habits')}
                   className="p-2.5 rounded-xl bg-dark-950 border border-slate-800 hover:border-volt-neon/40 text-left font-bold text-slate-200 hover:text-volt-neon transition-colors"
                 >
                   🥗 Hábitos & Agua
@@ -436,6 +451,7 @@ export default function DashboardView({ appState, setCurrentTab, setSelectedVide
                 {currentRole === 'coach' ? (
                 <button
                   onClick={() => setCurrentTab('templates')}
+                  hidden={!enabledTabs.has('templates')}
                   className="p-2.5 rounded-xl bg-dark-950 border border-slate-800 hover:border-volt-neon/40 text-left font-bold text-slate-200 hover:text-volt-neon transition-colors"
                 >
                   📚 Plantillas 1-Clic
@@ -443,6 +459,7 @@ export default function DashboardView({ appState, setCurrentTab, setSelectedVide
                 ) : (
                 <button
                   onClick={() => setCurrentTab('strength')}
+                  hidden={!enabledTabs.has('strength')}
                   className="p-2.5 rounded-xl bg-dark-950 border border-slate-800 hover:border-volt-neon/40 text-left font-bold text-slate-200 hover:text-volt-neon transition-colors"
                 >
                   🏋️ Mi Fuerza
@@ -450,6 +467,7 @@ export default function DashboardView({ appState, setCurrentTab, setSelectedVide
                 )}
                 <button
                   onClick={() => setCurrentTab('payments')}
+                  hidden={!enabledTabs.has('payments')}
                   className="p-2.5 rounded-xl bg-dark-950 border border-slate-800 hover:border-volt-neon/40 text-left font-bold text-slate-200 hover:text-volt-neon transition-colors"
                 >
                   {currentRole === 'coach' ? '💳 Control de Caja' : '💳 Mi Cuota'}
@@ -458,7 +476,7 @@ export default function DashboardView({ appState, setCurrentTab, setSelectedVide
             </div>
 
             {/* Últimas sesiones registradas desde "Entrenar Hoy" */}
-            {recentSessions.length > 0 && (
+            {show('sessions') && recentSessions.length > 0 && (
               <div className="pt-2 border-t border-slate-800 space-y-2">
                 <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block">Últimas sesiones registradas:</span>
                 {recentSessions.map(ses => (

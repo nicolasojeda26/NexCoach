@@ -1,13 +1,14 @@
 // Modelo de datos v2: todo lo que es "del alumno" lleva studentId.
 // migrateState() convierte cualquier estado anterior (o los datos semilla) al formato v2.
-import { todayISO, addDaysISO } from '../utils/helpers';
+import { todayISO, addDaysISO } from '../utils/helpers.js';
 
 export const STATE_VERSION = 2;
 
 // Colecciones que se guardan como documentos sueltos (en Firestore: una colección cada una).
 export const COLLECTIONS = [
   'students', 'plans', 'payments', 'mesocycles', 'routineTemplates', 'techniqueSubmissions',
-  'workoutLogs', 'anthropometry', 'strengthProgression', 'weightHistory', 'habits', 'videoLibrary'
+  'workoutLogs', 'anthropometry', 'strengthProgression', 'weightHistory', 'habits', 'videoLibrary',
+  'exercises'
 ];
 
 // Colecciones privadas de cada alumno (el alumno solo lee las suyas).
@@ -72,15 +73,17 @@ export function countExercises(days = []) {
 }
 
 // Documento de hábitos vacío para un alumno.
-export function emptyHabits(studentId) {
+// defaults: metas y checklist que el profe definió para los alumnos nuevos (Personalizar App).
+export function emptyHabits(studentId, defaults = null) {
+  const d = defaults || {};
   return {
     id: studentId,
     studentId,
-    waterTarget: 3.0,
-    proteinTarget: 120,
-    stepsTarget: 10000,
-    sleepTarget: 8.0,
-    checklistItems: clone(DEFAULT_CHECKLIST),
+    waterTarget: d.waterTarget ?? 3.0,
+    proteinTarget: d.proteinTarget ?? 120,
+    stepsTarget: d.stepsTarget ?? 10000,
+    sleepTarget: d.sleepTarget ?? 8.0,
+    checklistItems: clone(Array.isArray(d.checklistItems) && d.checklistItems.length ? d.checklistItems : DEFAULT_CHECKLIST),
     today: { date: todayISO(), water: 0, protein: 0, steps: 0, sleep: 0, done: [] },
     history: [],
     meals: []
@@ -142,7 +145,8 @@ export function migrateState(raw, { seedDemo = false } = {}) {
     strengthProgression: (src.strengthProgression || []).map((s, i) => ({ id: s.id || `str-${i + 1}`, studentId: s.studentId || primaryId, ...s })),
     weightHistory: (src.weightHistory || []).map((w, i) => ({ id: w.id || `wt-${i + 1}`, studentId: w.studentId || primaryId, ...w })),
     habits: Array.isArray(src.habits) ? src.habits : [],
-    videoLibrary: src.videoLibrary || []
+    videoLibrary: src.videoLibrary || [],
+    exercises: Array.isArray(src.exercises) ? src.exercises : []
   };
 
   // Plantillas: ahora guardan su estructura de días. Las viejas toman la del primer mesociclo.
@@ -182,6 +186,11 @@ export function migrateState(raw, { seedDemo = false } = {}) {
     }
   }
 
+  // Biblioteca de ejercicios: se arma sola con los ejercicios de las rutinas existentes.
+  if (!Array.isArray(src.exercises)) {
+    out.exercises = exercisesFromRoutines([...out.mesocycles, ...out.routineTemplates]);
+  }
+
   // La demo arranca con historial de entrenamientos para que racha y asistencia tengan datos reales.
   if ((seedDemo || (isV1 && src.gamification)) && !out.workoutLogs.length && primaryId) {
     out.workoutLogs = demoWorkoutLogs(primaryId, out.mesocycles.find(m => m.studentId === primaryId));
@@ -203,4 +212,42 @@ export function scopeToStudent(state, studentId) {
     payments: byStudent(state.payments),
     habits: (state.habits || []).find(h => h.studentId === studentId) || null
   };
+}
+
+// Adivina el grupo muscular por el nombre (solo para armar la biblioteca inicial).
+const GROUP_HINTS = [
+  [/b[ií]ceps|tr[ií]ceps|curl|martillo|franc[eé]s|codo/i, 'Brazos'],
+  [/hombro|militar|vuelo|arnold|elevaci[oó]n lateral|ment[oó]n|face pull/i, 'Hombros'],
+  [/movilidad|estiramiento|elongaci[oó]n/i, 'Movilidad'],
+  [/bici|cinta|cardio|soga|jumping|escalador|burpee|caminata|trote/i, 'Cardio'],
+  [/plancha|abdominal|core|crunch|pallof|rueda/i, 'Core'],
+  [/gl[uú]te|hip thrust|puente|patada|cadera|pelvis/i, 'Glúteos'],
+  [/sentadilla|prensa|camilla|estocada|zancada|b[uú]lgara|cuadri|isquio|gemelo|pantorrilla|aductor|abductor|step|pierna/i, 'Piernas'],
+  [/press (plano|banca|inclinado)|banco (plano|inclinado)|pecho|apertura|fondos|flexiones/i, 'Pecho'],
+  [/peso muerto|despegue|remo|dominada|jal[oó]n|pull|espalda|lumbar|espinal/i, 'Espalda']
+];
+export function guessMuscleGroup(name = '') {
+  const hit = GROUP_HINTS.find(([re]) => re.test(name));
+  return hit ? hit[1] : 'Full body';
+}
+
+export function exercisesFromRoutines(routines = []) {
+  const seen = new Map();
+  routines.forEach(r => (r.days || []).forEach(d => (d.blocks || []).forEach(b => (b.exercises || []).forEach(e => {
+    const name = (e.name || '').trim();
+    const k = name.toLowerCase();
+    if (!name || seen.has(k)) return;
+    seen.set(k, {
+      id: `ex-${seen.size + 1}`,
+      name,
+      muscleGroup: guessMuscleGroup(name),
+      equipment: '',
+      setsReps: e.setsReps || '',
+      rest: e.rest || '',
+      videoId: e.videoId || '',
+      notes: e.notes || '',
+      createdAt: todayISO()
+    });
+  }))));
+  return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name, 'es'));
 }

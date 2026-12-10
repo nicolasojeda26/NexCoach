@@ -141,8 +141,8 @@ export default function SettingsView({ appState, mode, onUpdateCoach, onSavePlan
                 no guardamos tu contraseña.
               </p>
               <button onClick={connect} disabled={mpBusy}
-                className="w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-3 rounded-2xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-black text-sm disabled:opacity-60">
-                {mpBusy ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <Zap className="w-4 h-4 fill-slate-950" aria-hidden="true" />}
+                className="w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-3 rounded-2xl bg-sky-500 hover:bg-sky-400 text-night font-black text-sm disabled:opacity-60">
+                {mpBusy ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <Zap className="w-4 h-4 fill-night" aria-hidden="true" />}
                 Conectar Mercado Pago
               </button>
               {mode !== 'cloud' && <p className="text-[11px] text-slate-500">En la demo la conexión es simulada. Con la app en la nube abre la autorización real de Mercado Pago.</p>}

@@ -131,7 +131,7 @@ export async function createCoachSpace(uid, { name, email, phone }) {
     phone: phone || '',
     createdAt: f.serverTimestamp()
   });
-  ['plans', 'videoLibrary', 'routineTemplates'].forEach(col => {
+  ['plans', 'videoLibrary', 'routineTemplates', 'exercises'].forEach(col => {
     seed[col].forEach(d => batch.set(f.doc(f.db, 'coaches', uid, col, d.id), d));
   });
   await batch.commit();
@@ -210,7 +210,7 @@ export async function subscribeState(profile, onState, onError) {
 
   // Contenido que el alumno bloqueado por cuota impaga no puede leer (las reglas lo rechazan):
   // se escucha solo mientras está habilitado y se vuelve a escuchar cuando paga.
-  const GATED = ['mesocycles', 'videoLibrary'];
+  const GATED = ['mesocycles', 'videoLibrary', 'exercises'];
   const gatedUnsubs = {};
   let lastBlocked = null;
   const listen = (col) => {

@@ -78,7 +78,7 @@ service cloud.firestore {
         // El alumno edita solo sus datos de contacto y se vincula a su ficha (nunca su plan, cuota ni bloqueo).
         allow update: if isStudentOf(coachId) && sid == myStudentId()
           && request.resource.data.diff(resource.data).affectedKeys()
-               .hasOnly(['phone', 'avatar', 'emergencyContact', 'personalNotes', 'linkedUid', 'accountEmail', 'linkedAt'])
+               .hasOnly(['phone', 'avatar', 'emergencyContact', 'personalNotes', 'linkedUid', 'accountEmail', 'linkedAt', 'prefs'])
           && request.resource.data.get('linkedUid', request.auth.uid) == request.auth.uid;
       }
 
@@ -93,6 +93,11 @@ service cloud.firestore {
       }
 
       // Solo el profe
+      // Biblioteca de ejercicios del profe: la ven sus alumnos habilitados.
+      match /exercises/{id} {
+        allow read: if isCoach(coachId) || (isStudentOf(coachId) && hasAccess(coachId));
+        allow write: if isCoach(coachId);
+      }
       match /routineTemplates/{id} {
         allow read, write: if isCoach(coachId);
       }

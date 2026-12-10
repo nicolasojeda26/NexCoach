@@ -242,7 +242,7 @@ function WorkoutSession({ appState, setSelectedVideo, activeWorkoutDay, mesoName
           <div className="pt-2 flex justify-center gap-2.5">
             <button
               onClick={handleSaveAndExit}
-              className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs shadow-lg shadow-emerald-500/20 transition-all active:scale-95"
+              className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-night font-black text-xs shadow-lg shadow-emerald-500/20 transition-all active:scale-95"
             >
               Guardar y Salir
             </button>
@@ -369,12 +369,12 @@ function WorkoutSession({ appState, setSelectedVideo, activeWorkoutDay, mesoName
                               onClick={() => toggleSet(key)}
                               className={`flex items-center justify-center gap-1.5 py-3 px-2 rounded-2xl text-xs font-black transition-all active:scale-95 ${
                                 isDone
-                                  ? 'bg-gradient-to-r from-volt-neon to-emerald-400 text-slate-950 shadow-volt-md ring-2 ring-volt-neon'
+                                  ? 'bg-gradient-to-r from-volt-neon to-emerald-400 text-ink shadow-volt-md ring-2 ring-volt-neon'
                                   : 'bg-dark-950 hover:bg-dark-900 text-slate-300 border border-slate-800'
                               }`}
                             >
                               {isDone ? (
-                                <CheckCircle2 className="w-4 h-4 fill-slate-950 text-volt-neon" />
+                                <CheckCircle2 className="w-4 h-4 fill-ink text-volt-neon" />
                               ) : (
                                 <Circle className="w-4 h-4 text-slate-600" />
                               )}
@@ -404,7 +404,7 @@ function WorkoutSession({ appState, setSelectedVideo, activeWorkoutDay, mesoName
                 : 'bg-dark-900/90 text-slate-600 border border-slate-800 cursor-not-allowed'
             }`}
           >
-            <Award className="w-4 h-4 fill-slate-950" />
+            <Award className="w-4 h-4 fill-ink" />
             <span>Finalizar Sesión ({completedCount}/{totalRounds})</span>
           </button>
         </div>

@@ -12,7 +12,7 @@ export default function Toast({ toast, onClose }) {
   if (!toast) return null;
   const isError = toast.kind === 'error';
   return (
-    <div className="fixed left-1/2 -translate-x-1/2 bottom-[9rem] md:bottom-8 z-[60] w-[min(92vw,26rem)]" role={isError ? 'alert' : 'status'} aria-live="polite">
+    <div className="theme-dark fixed left-1/2 -translate-x-1/2 bottom-[9rem] md:bottom-8 z-[60] w-[min(92vw,26rem)]" role={isError ? 'alert' : 'status'} aria-live="polite">
       <div className={`flex items-start gap-2.5 px-4 py-3 rounded-2xl shadow-2xl border text-xs font-semibold animate-fadeIn ${
         isError ? 'bg-rose-950 border-rose-500/50 text-rose-100' : 'bg-slate-900 border-emerald-500/40 text-emerald-100'
       }`}>

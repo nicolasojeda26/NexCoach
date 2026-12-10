@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import Avatar from './Avatar';
 import { useEscape } from '../hooks/useEscape';
+import { getMeasureFields, getLifts, strengthTotal, getBranding } from '../domain/custom';
+import { BrandMark } from './Logo';
 import {
   X,
   Printer,
@@ -16,17 +18,18 @@ import {
 } from 'lucide-react';
 
 // Conclusión armada con los datos reales; el profe la puede editar antes de imprimir.
-function buildConclusion(student, anthropometry, strengthLogs, progress) {
+function buildConclusion(student, anthropometry, strengthLogs, progress, fields, lifts) {
   if (!student) return '';
   const parts = [`${student.name.split(' ')[0]} registró ${progress.sessionsCount} sesiones, con ${progress.attendancePct}% de asistencia en las últimas 4 semanas.`];
   if (anthropometry.length > 1) {
     const a = anthropometry[0]; const b = anthropometry[anthropometry.length - 1];
-    const d = (k) => Math.round((b[k] - a[k]) * 10) / 10;
-    const fmt = (v) => `${v > 0 ? '+' : ''}${v} cm`;
-    parts.push(`Respecto a ${a.mesociclo}: abdomen ${fmt(d('abdomen'))}, muslos ${fmt(d('muslos'))} y glúteos ${fmt(d('gluteos'))}.`);
+    const items = fields.slice(0, 3)
+      .filter(f => Number.isFinite(Number(a[f.key])) && Number.isFinite(Number(b[f.key])) && a[f.key] !== '' && b[f.key] !== '')
+      .map(f => { const v = Math.round((b[f.key] - a[f.key]) * 10) / 10; return `${f.label.toLowerCase()} ${v > 0 ? '+' : ''}${v} ${f.unit || ''}`.trim(); });
+    if (items.length) parts.push(`Respecto a ${a.mesociclo}: ${items.join(', ')}.`);
   }
   if (strengthLogs.length > 1) {
-    const a = strengthLogs[0].totalKilos; const b = strengthLogs[strengthLogs.length - 1].totalKilos;
+    const a = strengthTotal(strengthLogs[0], lifts); const b = strengthTotal(strengthLogs[strengthLogs.length - 1], lifts);
     if (a > 0) parts.push(`El volumen en los levantamientos principales pasó de ${a} kg a ${b} kg (${Math.round(((b - a) / a) * 100)}%).`);
   }
   parts.push('Se recomienda continuar con el próximo mesociclo según los objetivos acordados.');
@@ -39,13 +42,18 @@ export default function ReportModal({ isOpen, onClose, appState }) {
   const student = appState.activeStudent;
   const [conclusion, setConclusion] = useState('');
   useEffect(() => {
-    if (isOpen) setConclusion(buildConclusion(student, appState.scoped.anthropometry, appState.scoped.strengthProgression, appState.progress));
+    if (isOpen) setConclusion(buildConclusion(student, appState.scoped.anthropometry, appState.scoped.strengthProgression, appState.progress, getMeasureFields(appState.coach), getLifts(appState.coach)));
   }, [isOpen, student?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEscape(isOpen, onClose);
   if (!isOpen) return null;
   if (!student) return null;
 
   const coach = appState.coach;
+  const brand = getBranding(coach);
+  const fields = getMeasureFields(coach);
+  const lifts = getLifts(coach);
+  const num = (v) => (v === '' || v === null || v === undefined ? NaN : Number(v));
+  const cell = (v, unit) => (Number.isFinite(num(v)) ? `${v} ${unit || ''}` : '—');
   const anthropometry = appState.scoped.anthropometry;
   const firstMeso = anthropometry[0];
   const lastMeso = anthropometry[anthropometry.length - 1];
@@ -56,13 +64,13 @@ export default function ReportModal({ isOpen, onClose, appState }) {
   // Ganancias calculadas desde los registros (antes estaban escritas a mano y no
   // se actualizaban al cargar un mes nuevo de fuerza).
   const gain = (key) => {
-    const a = Number(firstLog?.[key]) || 0;
-    const b = Number(latestLog?.[key]) || 0;
+    const val = (l) => (key === 'totalKilos' ? strengthTotal(l, lifts) : num(l?.[key]));
+    const rows = strengthLogs.filter(l => Number.isFinite(val(l)));
+    const a = rows.length ? val(rows[0]) : 0;
+    const b = rows.length ? val(rows[rows.length - 1]) : 0;
     return { a, b, pct: a > 0 ? (((b - a) / a) * 100).toFixed(1) : '0.0' };
   };
-  const squat = gain('sentadillaProfunda');
-  const deadlift = gain('pesoMuerto');
-  const bench = gain('pressPlano');
+  const liftGains = lifts.slice(0, 3).map(l => ({ ...l, ...gain(l.key) }));
   const volume = gain('totalKilos');
   const volumePct = Math.round(Number(volume.pct));
   const periodLabel = `${firstLog?.mes || ''} – ${latestLog?.mes || ''}`;
@@ -90,7 +98,7 @@ export default function ReportModal({ isOpen, onClose, appState }) {
           <div className="flex items-center gap-2">
             <button
               onClick={handlePrint}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs shadow-lg shadow-emerald-500/20 active:scale-95 transition-all"
+              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-night font-black text-xs shadow-lg shadow-emerald-500/20 active:scale-95 transition-all"
             >
               <Printer className="w-3.5 h-3.5" />
               <span>Imprimir / Guardar PDF</span>
@@ -109,11 +117,9 @@ export default function ReportModal({ isOpen, onClose, appState }) {
           {/* Document Header */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 print:border-black/20 pb-6">
             <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-emerald-600 to-teal-400 flex items-center justify-center text-slate-950 font-black shadow-lg">
-                <Dumbbell className="w-6 h-6" />
-              </div>
+              <BrandMark className="w-12 h-12" />
               <div>
-                <h1 className="text-xl font-black text-white print:text-black tracking-tight">NexCoach</h1>
+                <h1 className="text-xl font-black text-white print:text-black tracking-tight">{brand.appName}</h1>
                 <p className="text-xs text-emerald-400 print:text-emerald-700 font-bold uppercase tracking-wider">
                   Informe de Rendimiento & Biometría
                 </p>
@@ -168,39 +174,26 @@ export default function ReportModal({ isOpen, onClose, appState }) {
                 <thead className="bg-slate-950/80 print:bg-slate-100 text-slate-400 print:text-slate-700 uppercase font-bold text-[10px]">
                   <tr>
                     <th className="py-2.5 px-3">Mesociclo</th>
-                    <th className="py-2.5 px-3">Gemelos</th>
-                    <th className="py-2.5 px-3">Muslos</th>
-                    <th className="py-2.5 px-3">Glúteos</th>
-                    <th className="py-2.5 px-3">Abdomen</th>
-                    <th className="py-2.5 px-3">Hombros</th>
-                    <th className="py-2.5 px-3">Bíceps</th>
-                    <th className="py-2.5 px-3">Pecho</th>
+                    {fields.map(f => <th key={f.key} className="py-2.5 px-3">{f.label}</th>)}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800 print:divide-slate-200">
                   {anthropometry.map(row => (
-                    <tr key={row.mesociclo} className="text-slate-300 print:text-slate-800">
+                    <tr key={row.id || row.mesociclo} className="text-slate-300 print:text-slate-800">
                       <td className="py-2 px-3 font-bold text-white print:text-black">{row.mesociclo}</td>
-                      <td className="py-2 px-3">{row.gemelos} cm</td>
-                      <td className="py-2 px-3 font-semibold text-emerald-400 print:text-emerald-800">{row.muslos} cm</td>
-                      <td className="py-2 px-3 font-black text-white print:text-black">{row.gluteos} cm</td>
-                      <td className="py-2 px-3">{row.abdomen} cm</td>
-                      <td className="py-2 px-3">{row.hombros} cm</td>
-                      <td className="py-2 px-3">{row.biceps} cm</td>
-                      <td className="py-2 px-3">{row.pecho} cm</td>
+                      {fields.map((f, i) => (
+                        <td key={f.key} className={`py-2 px-3 ${i === 0 ? 'font-black text-white print:text-black' : ''}`}>{cell(row[f.key], f.unit)}</td>
+                      ))}
                     </tr>
                   ))}
                   {/* Delta row */}
                   {lastMeso && anthropometry.length > 1 && (
                   <tr className="bg-emerald-500/10 print:bg-emerald-50 font-black text-emerald-400 print:text-emerald-800">
                     <td className="py-2 px-3">VARIACIÓN (Δ)</td>
-                    <td className="py-2 px-3">{signed(lastMeso.gemelos - firstMeso.gemelos)} cm</td>
-                    <td className="py-2 px-3">{signed(lastMeso.muslos - firstMeso.muslos)} cm</td>
-                    <td className="py-2 px-3">{signed(lastMeso.gluteos - firstMeso.gluteos)} cm</td>
-                    <td className="py-2 px-3">{signed(lastMeso.abdomen - firstMeso.abdomen)} cm</td>
-                    <td className="py-2 px-3">{signed(lastMeso.hombros - firstMeso.hombros)} cm</td>
-                    <td className="py-2 px-3">{signed(lastMeso.biceps - firstMeso.biceps)} cm</td>
-                    <td className="py-2 px-3">{signed(lastMeso.pecho - firstMeso.pecho)} cm</td>
+                    {fields.map(f => {
+                      const rows = anthropometry.filter(r => Number.isFinite(num(r[f.key])));
+                      return <td key={f.key} className="py-2 px-3">{rows.length > 1 ? `${signed(num(rows[rows.length - 1][f.key]) - num(rows[0][f.key]))} ${f.unit || ''}` : '—'}</td>;
+                    })}
                   </tr>
                   )}
                 </tbody>
@@ -216,21 +209,13 @@ export default function ReportModal({ isOpen, onClose, appState }) {
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 print:bg-slate-50 print:border-slate-200">
-                <span className="text-[10px] text-slate-400 print:text-slate-500 block">Sentadilla Profunda</span>
-                <span className="text-base font-black text-white print:text-black">{squat.a} kg ➔ {squat.b} kg</span>
-                <span className="text-[10px] text-emerald-400 print:text-emerald-700 font-bold block">{squat.pct}% de ganancia</span>
-              </div>
-              <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 print:bg-slate-50 print:border-slate-200">
-                <span className="text-[10px] text-slate-400 print:text-slate-500 block">Peso Muerto</span>
-                <span className="text-base font-black text-white print:text-black">{deadlift.a} kg ➔ {deadlift.b} kg</span>
-                <span className="text-[10px] text-emerald-400 print:text-emerald-700 font-bold block">{deadlift.pct}% de ganancia</span>
-              </div>
-              <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 print:bg-slate-50 print:border-slate-200">
-                <span className="text-[10px] text-slate-400 print:text-slate-500 block">Banco Plano</span>
-                <span className="text-base font-black text-white print:text-black">{bench.a} kg ➔ {bench.b} kg</span>
-                <span className="text-[10px] text-emerald-400 print:text-emerald-700 font-bold block">{bench.pct}% de ganancia</span>
-              </div>
+              {liftGains.map(g => (
+                <div key={g.key} className="p-3 rounded-xl bg-slate-950 border border-slate-800 print:bg-slate-50 print:border-slate-200">
+                  <span className="text-[10px] text-slate-400 print:text-slate-500 block">{g.label}</span>
+                  <span className="text-base font-black text-white print:text-black">{g.a} {g.unit || 'kg'} ➔ {g.b} {g.unit || 'kg'}</span>
+                  <span className="text-[10px] text-emerald-400 print:text-emerald-700 font-bold block">{g.pct}% de ganancia</span>
+                </div>
+              ))}
               <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 print:bg-slate-50 print:border-slate-200">
                 <span className="text-[10px] text-slate-400 print:text-slate-500 block">Volumen Total</span>
                 <span className="text-base font-black text-emerald-400 print:text-emerald-700">{volume.a} kg ➔ {volume.b} kg</span>

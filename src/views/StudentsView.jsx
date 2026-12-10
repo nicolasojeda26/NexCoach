@@ -24,6 +24,8 @@ import {
 import { todayISO, addDaysISO, formatDate } from '../utils/helpers';
 import Avatar from '../components/Avatar';
 import { useEscape } from '../hooks/useEscape';
+import EditRecordModal from '../components/EditRecordModal';
+import { getStudentFields } from '../domain/custom';
 
 export default function StudentsView({ appState, onAddStudent, onUpdateStudent, onAddWeight, onDeleteRecord, onUpdateRecord, activeStudentId, onSelectStudent, createInvite, mode, notify }) {
   // La ficha abierta es la del alumno activo (se comparte con el selector de arriba).
@@ -36,6 +38,14 @@ export default function StudentsView({ appState, onAddStudent, onUpdateStudent, 
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'paid' | 'pending' | 'overdue'
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingExtra, setEditingExtra] = useState(false);
+  const extraFields = getStudentFields(appState.coach);
+  const showExtra = (f, v) => {
+    if (v === undefined || v === null || v === '') return '—';
+    if (f.type === 'checkbox') return v ? 'Sí' : 'No';
+    if (f.type === 'date') return formatDate(v);
+    return String(v);
+  };
 
   // New Student Form State
   const emptyForm = {
@@ -235,7 +245,7 @@ export default function StudentsView({ appState, onAddStudent, onUpdateStudent, 
                   onClick={() => setStatusFilter(f.id)}
                   className={`px-2.5 py-1 rounded-xl transition-all ${
                     statusFilter === f.id
-                      ? 'bg-volt text-obsidian font-black'
+                      ? 'bg-volt text-ink font-black'
                       : 'bg-obsidian-surface text-slate-400 hover:text-white border border-slate-800'
                   }`}
                 >
@@ -408,6 +418,26 @@ export default function StudentsView({ appState, onAddStudent, onUpdateStudent, 
                 </p>
               </div>
 
+              {/* Datos extra que definió el profe en Personalizar App */}
+              {extraFields.length > 0 && (
+                <div className="p-4 rounded-2xl bg-obsidian-surface border border-slate-800 space-y-2" data-testid="student-extra-fields">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-mono font-bold text-volt uppercase tracking-wider">DATOS DE LA FICHA</span>
+                    <button type="button" onClick={() => setEditingExtra(true)} className="flex items-center gap-1 text-[11px] font-bold text-slate-300 hover:text-white">
+                      <Edit2 className="w-3 h-3" aria-hidden="true" />Completar
+                    </button>
+                  </div>
+                  <dl className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {extraFields.map(f => (
+                      <div key={f.key} className="min-w-0">
+                        <dt className="text-[10px] text-slate-500 truncate">{f.label}</dt>
+                        <dd className="text-xs text-slate-200 font-semibold truncate">{showExtra(f, selectedStudent.custom?.[f.key])}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+              )}
+
               {/* Lo que cargó el alumno + estado de acceso */}
               {(selectedStudent.personalNotes || selectedStudent.emergencyContact || selectedStudent.access?.blocked) && (
                 <div className="grid sm:grid-cols-2 gap-3">
@@ -466,7 +496,7 @@ export default function StudentsView({ appState, onAddStudent, onUpdateStudent, 
                     <input id="peso-hoy" type="number" step="0.1" min="20" max="300" inputMode="decimal" value={weightInput}
                       onChange={(e) => setWeightInput(e.target.value)} placeholder="Peso hoy (kg)"
                       className="w-32 px-2.5 py-1.5 rounded-xl bg-obsidian-surface border border-slate-700 text-white text-xs font-mono focus:outline-none focus:border-volt" />
-                    <button type="submit" className="px-3 py-1.5 rounded-xl bg-volt text-obsidian text-xs font-black">Registrar</button>
+                    <button type="submit" className="px-3 py-1.5 rounded-xl bg-volt text-ink text-xs font-black">Registrar</button>
                   </form>
                 </div>
                 {weightHistory.length ? (
@@ -659,6 +689,29 @@ export default function StudentsView({ appState, onAddStudent, onUpdateStudent, 
             </div>
           </form>
         </div>
+      )}
+      {editingExtra && selectedStudent && (
+        <EditRecordModal
+          title={`Ficha de ${selectedStudent.name}`}
+          initial={selectedStudent.custom || {}}
+          fields={extraFields.map(f => ({
+            key: f.key,
+            label: f.label,
+            type: f.type === 'select' ? 'select' : f.type || 'text',
+            options: f.type === 'select' ? [{ value: '', label: '—' }, ...(f.options || []).map(o => ({ value: o, label: o }))] : undefined,
+            full: f.type === 'text' || f.type === 'checkbox'
+          }))}
+          onSave={(v) => {
+            const custom = { ...(selectedStudent.custom || {}) };
+            extraFields.forEach(f => {
+              const val = v[f.key];
+              if (val === '' || val === null || (typeof val === 'number' && !Number.isFinite(val))) delete custom[f.key];
+              else custom[f.key] = val;
+            });
+            return onUpdateStudent({ ...selectedStudent, custom });
+          }}
+          onClose={() => setEditingExtra(false)}
+        />
       )}
     </div>
   );

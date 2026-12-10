@@ -28,6 +28,11 @@ import SettingsView from './views/SettingsView';
 import UsersView from './views/UsersView';
 import ProfileView from './views/ProfileView';
 import LockScreen from './components/LockScreen';
+import CustomizeView from './views/CustomizeView';
+import ExercisesView from './views/ExercisesView';
+import { BrandContext } from './components/Logo';
+import { applyTheme } from './theme';
+import { getBranding, getStudentPrefs, getNavModules, getLifts } from './domain/custom';
 import { computeAccess, TABS_ALLOWED_WHEN_BLOCKED } from './domain/access';
 
 import { useAppData } from './hooks/useAppData';
@@ -37,8 +42,8 @@ import { computeProgress } from './domain/progress';
 import { resolveHabits } from './domain/habits';
 import { effectiveStatus, periodKey, todayISO, monthLabel, addMonthsISO } from './utils/helpers';
 
-const STUDENT_TABS = new Set(['dashboard', 'workout', 'routines', 'feedback', 'habits', 'anthropometry', 'strength', 'videos', 'payments', 'profile']);
-const COACH_ONLY_TABS = ['templates', 'students', 'users', 'settings'];
+const STUDENT_TABS = new Set(['dashboard', 'workout', 'routines', 'feedback', 'habits', 'anthropometry', 'strength', 'videos', 'exercises', 'payments', 'profile']);
+const COACH_ONLY_TABS = ['templates', 'students', 'users', 'settings', 'customize'];
 
 export default function App() {
   const data = useAppData();
@@ -78,6 +83,7 @@ function MainApp({ data }) {
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
   const [isBadgesModalOpen, setIsBadgesModalOpen] = useState(false);
   const [toast, setToast] = useState(null);
+  const [previewBranding, setPreviewBranding] = useState(null); // vista previa mientras el profe edita la marca
   const notify = useCallback((message, kind = 'ok') => setToast({ message, kind, at: Date.now() }), []);
 
   // Alumno activo: el propio (alumno en la nube) o el que elige el profe en el selector.
@@ -128,8 +134,8 @@ function MainApp({ data }) {
     const activeStudent = students.find(s => s.id === activeStudentId) || null;
     const scoped = activeStudent ? scopeToStudent({ ...state, payments }, activeStudent.id) : scopeToStudent({}, null);
     const studentPlan = state.plans.find(p => p.id === activeStudent?.planId);
-    const habitsDoc = activeStudent ? resolveHabits(scoped.habits, activeStudent.id, today) : null;
-    const progress = computeProgress({ studentPlan, scoped, today });
+    const habitsDoc = activeStudent ? resolveHabits(scoped.habits, activeStudent.id, today, state.coach?.habitDefaults) : null;
+    const progress = computeProgress({ studentPlan, scoped, today, lifts: getLifts(state.coach) });
     // Para el alumno, las correcciones de técnica son solo las suyas.
     const techniqueSubmissions = currentRole === 'student' ? scoped.techniqueSubmissions : state.techniqueSubmissions;
     const activeAccess = activeStudent?.access || { blocked: false, reason: 'ok' };
@@ -148,6 +154,22 @@ function MainApp({ data }) {
       });
     if (changed.length) run(() => actions.upsert('students', changed));
   }, [viewState.students, currentRole]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Marca del profe + preferencias del alumno → colores, tema, letra y bordes de toda la app.
+  const branding = useMemo(() => getBranding(state.coach), [state.coach]);
+  const studentPrefs = currentRole === 'student' ? getStudentPrefs(viewState.activeStudent) : null;
+  useEffect(() => {
+    const b = previewBranding || branding;
+    const theme = studentPrefs && studentPrefs.theme !== 'coach' ? studentPrefs.theme : b.theme;
+    const fontSize = previewBranding?.fontSize || (studentPrefs ? studentPrefs.fontSize : state.coach?.coachFontSize) || 'md';
+    applyTheme({ primary: b.primary, accent: b.accent, theme, fontSize, radius: b.radius, appName: b.appName });
+  }, [branding, previewBranding, studentPrefs?.theme, studentPrefs?.fontSize, state.coach?.coachFontSize]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Si el profe apaga una sección, el alumno que estaba ahí vuelve al inicio.
+  const navIds = useMemo(() => new Set(getNavModules(state.coach, currentRole).map(m => m.id)), [state.coach, currentRole]);
+  useEffect(() => {
+    if (!navIds.has(currentTab) && currentTab !== 'dashboard') setCurrentTab(navIds.has('dashboard') ? 'dashboard' : [...navIds][0]);
+  }, [navIds, currentTab, setCurrentTab]);
 
   // Volver de conectar Mercado Pago (?mpconnect=ok|error|cancelled|expired)
   useEffect(() => {
@@ -196,6 +218,7 @@ function MainApp({ data }) {
     setDemoRole(role);
     if (role === 'student' && !STUDENT_TABS.has(currentTab)) setCurrentTab('workout');
     if (role === 'coach' && currentTab === 'profile') setCurrentTab('dashboard');
+    if (role === 'student' && COACH_ONLY_TABS.includes(currentTab)) setCurrentTab('workout');
   };
 
   // ---------------------------------------------------------------- Pagos
@@ -229,10 +252,24 @@ function MainApp({ data }) {
     if (video.thumbPath) await actions.deleteFile(video.thumbPath).catch(() => {});
   }, 'Video eliminado');
 
+  // ---------------------------------------------------------------- Biblioteca de ejercicios
+  const handleSaveExercise = (ex) => run(() => actions.upsert('exercises', ex), 'Ejercicio guardado');
+  const handleDeleteExercise = (id) => run(() => actions.remove('exercises', id), 'Ejercicio eliminado');
+
+  // Metas de hábitos por defecto aplicadas a todos los alumnos.
+  const handleApplyHabitDefaults = (d) => run(async () => {
+    const today = todayISO();
+    const docs = state.students.map(s => {
+      const current = resolveHabits(state.habits.find(h => h.studentId === s.id), s.id, today, d);
+      return { ...current, ...d, id: s.id, studentId: s.id };
+    });
+    if (docs.length) await actions.upsert('habits', docs);
+  }, 'Metas aplicadas a todos los alumnos');
+
   // ---------------------------------------------------------------- Perfil del alumno
-  const handleSaveOwnProfile = (studentId, patch) => run(() => (currentRole === 'student'
+  const handleSaveOwnProfile = (studentId, patch, okMsg = 'Datos guardados') => run(() => (currentRole === 'student'
     ? actions.updateOwnProfile(studentId, patch)
-    : actions.upsert('students', { ...state.students.find(x => x.id === studentId), ...patch })), 'Datos guardados');
+    : actions.upsert('students', { ...state.students.find(x => x.id === studentId), ...patch })), okMsg);
   const handleResetPassword = () => run(() => data.auth.resetPassword(data.user?.email || ''), 'Te mandamos un email para crear una contraseña nueva.');
 
   // ---------------------------------------------------------------- Alumnos
@@ -253,7 +290,7 @@ function MainApp({ data }) {
       receiptUrl: null,
       notes: 'Primera cuota generada al dar de alta al alumno.'
     });
-    await actions.upsert('habits', emptyHabits(newStudent.id));
+    await actions.upsert('habits', emptyHabits(newStudent.id, state.coach?.habitDefaults));
     setActiveStudentId(newStudent.id);
   }, 'Alumno creado');
 
@@ -329,8 +366,9 @@ function MainApp({ data }) {
   const openBadges = () => setIsBadgesModalOpen(true);
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-emerald-500 selection:text-slate-950">
-      <a href="#contenido" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[100] focus:px-3 focus:py-2 focus:rounded-lg focus:bg-emerald-500 focus:text-slate-950 focus:font-bold">
+    <BrandContext.Provider value={{ ...(previewBranding || branding), coachName: state.coach?.name || '' }}>
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-emerald-500 selection:text-night">
+      <a href="#contenido" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[100] focus:px-3 focus:py-2 focus:rounded-lg focus:bg-emerald-500 focus:text-night focus:font-bold">
         Saltar al contenido
       </a>
       <AppStatusBar />
@@ -438,6 +476,14 @@ function MainApp({ data }) {
               connectMercadoPago={actions.connectMercadoPago} disconnectMercadoPago={() => actions.disconnectMP()}
               uploadPhoto={actions.uploadProfilePhoto} notify={notify} />
           )}
+          {currentTab === 'exercises' && (
+            <ExercisesView appState={viewState} currentRole={currentRole} setSelectedVideo={setSelectedVideo}
+              onSaveExercise={handleSaveExercise} onDeleteExercise={handleDeleteExercise} />
+          )}
+          {currentTab === 'customize' && currentRole === 'coach' && (
+            <CustomizeView appState={viewState} onUpdateCoach={handleUpdateCoachInfo} uploadLogo={actions.uploadLogo}
+              onPreviewBranding={setPreviewBranding} onApplyHabitDefaults={handleApplyHabitDefaults} notify={notify} />
+          )}
           {currentTab === 'users' && currentRole === 'coach' && (
             <UsersView appState={viewState} mode={mode} onUpdateStudent={handleUpdateStudent}
               createInvite={actions.createInvite} notify={notify}
@@ -456,10 +502,11 @@ function MainApp({ data }) {
         appState={viewState} onOpenReport={openReport} onOpenBadges={openBadges} />
 
       <VideoModal video={selectedVideo} onClose={() => setSelectedVideo(null)} />
-      <RestTimer />
+      <RestTimer active={currentTab === 'workout'} />
       <ReportModal isOpen={isReportModalOpen} onClose={() => setIsReportModalOpen(false)} appState={viewState} />
       <PRBadgesModal isOpen={isBadgesModalOpen} onClose={() => setIsBadgesModalOpen(false)} appState={viewState} />
       <Toast toast={toast} onClose={() => setToast(null)} />
     </div>
+    </BrandContext.Provider>
   );
 }

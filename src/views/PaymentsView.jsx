@@ -345,9 +345,9 @@ export default function PaymentsView({ appState, onUpdatePayment, onAddPayment, 
                   setMpError(null);
                   setIsMercadoPagoModalOpen(true);
                 }}
-                className="w-full flex items-center justify-center gap-2 py-3 rounded-2xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-black text-xs shadow-lg shadow-sky-500/25 active:scale-95 transition-all"
+                className="w-full flex items-center justify-center gap-2 py-3 rounded-2xl bg-sky-500 hover:bg-sky-400 text-night font-black text-xs shadow-lg shadow-sky-500/25 active:scale-95 transition-all"
               >
-                <Zap className="w-4 h-4 fill-slate-950" />
+                <Zap className="w-4 h-4 fill-night" />
                 <span>Pagar con Mercado Pago</span>
               </button>
               )}
@@ -423,7 +423,7 @@ export default function PaymentsView({ appState, onUpdatePayment, onAddPayment, 
               </button>
               <button
                 onClick={openNewChargeModal}
-                className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black shadow-lg shadow-emerald-500/20 active:scale-95 transition-all"
+                className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-night text-xs font-black shadow-lg shadow-emerald-500/20 active:scale-95 transition-all"
               >
                 <Plus className="w-4 h-4" />
                 <span>Nueva Cuota</span>
@@ -503,7 +503,7 @@ export default function PaymentsView({ appState, onUpdatePayment, onAddPayment, 
                 onClick={() => setActiveFilter(f.id)}
                 className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
                   activeFilter === f.id
-                    ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20'
+                    ? 'bg-emerald-500 text-night shadow-md shadow-emerald-500/20'
                     : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800'
                 }`}
               >
@@ -589,7 +589,7 @@ export default function PaymentsView({ appState, onUpdatePayment, onAddPayment, 
                             setPayMethod(['Transferencia Bancaria', 'Mercado Pago', 'Efectivo'].includes(p.method) ? p.method : 'Transferencia Bancaria');
                             setPayNotes('');
                           }}
-                          className="px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-slate-950 font-black text-xs shadow-md shadow-emerald-500/20 transition-all"
+                          className="px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-night font-black text-xs shadow-md shadow-emerald-500/20 transition-all"
                         >
                           Cobrar
                         </button>
@@ -672,7 +672,7 @@ export default function PaymentsView({ appState, onUpdatePayment, onAddPayment, 
               </button>
               <button
                 onClick={handleConfirmPayment}
-                className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold"
+                className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-night text-xs font-bold"
               >
                 Confirmar Cobro
               </button>
@@ -757,7 +757,7 @@ export default function PaymentsView({ appState, onUpdatePayment, onAddPayment, 
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold"
+                className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-night text-xs font-bold"
               >
                 Crear Cuota
               </button>
@@ -814,7 +814,7 @@ export default function PaymentsView({ appState, onUpdatePayment, onAddPayment, 
             </div>
             <div className="flex items-center justify-end gap-2 pt-2">
               <button type="button" onClick={() => setIsSettingsOpen(false)} className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold">Cancelar</button>
-              <button type="submit" className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold">Guardar Datos</button>
+              <button type="submit" className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-night text-xs font-bold">Guardar Datos</button>
             </div>
           </form>
         </div>
@@ -881,9 +881,9 @@ export default function PaymentsView({ appState, onUpdatePayment, onAddPayment, 
                 type="button"
                 disabled={mpBusy || !selectedMPPayment?.id}
                 onClick={() => handlePayWithMP(selectedMPPayment)}
-                className="w-full flex items-center justify-center gap-2 py-3 rounded-2xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-black text-sm disabled:opacity-60"
+                className="w-full flex items-center justify-center gap-2 py-3 rounded-2xl bg-sky-500 hover:bg-sky-400 text-night font-black text-sm disabled:opacity-60"
               >
-                <Zap className="w-4 h-4 fill-slate-950" aria-hidden="true" />
+                <Zap className="w-4 h-4 fill-night" aria-hidden="true" />
                 <span>{mpBusy ? 'Generando link seguro…' : 'Ir a pagar con Mercado Pago'}</span>
               </button>
             ) : appState.coach.mpCheckoutLink ? (
@@ -892,7 +892,7 @@ export default function PaymentsView({ appState, onUpdatePayment, onAddPayment, 
                   href={appState.coach.mpCheckoutLink}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="w-full flex items-center justify-center gap-2 py-3 rounded-2xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-black text-sm"
+                  className="w-full flex items-center justify-center gap-2 py-3 rounded-2xl bg-sky-500 hover:bg-sky-400 text-night font-black text-sm"
                 >
                   <span>Abrir link de pago del profe</span>
                   <ExternalLink className="w-4 h-4" aria-hidden="true" />

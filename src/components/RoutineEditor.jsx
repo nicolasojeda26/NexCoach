@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus, Trash2, ChevronDown, ChevronUp, X, ArrowUp, ArrowDown } from 'lucide-react';
+import { Plus, Trash2, ChevronDown, ChevronUp, X, ArrowUp, ArrowDown, Copy } from 'lucide-react';
 import { newId, countExercises } from '../domain/model';
 import { useEscape } from '../hooks/useEscape';
 
@@ -19,7 +19,13 @@ const move = (arr, i, d) => {
 };
 
 // Editor completo de una rutina: días → bloques → ejercicios. Sirve para mesociclos y plantillas.
-export default function RoutineEditor({ kind = 'meso', initial, videoLibrary = [], onSave, onClose }) {
+// Copia de un día/bloque/ejercicio con IDs nuevos.
+const cloneEx = (e) => ({ ...e, id: newId('e') });
+const cloneBlock = (b) => ({ ...b, id: newId('b'), exercises: b.exercises.map(cloneEx) });
+const cloneDay = (d) => ({ ...d, id: newId('day'), name: `${d.name} (copia)`, blocks: d.blocks.map(cloneBlock) });
+
+export default function RoutineEditor({ kind = 'meso', initial, videoLibrary = [], exercises = [], onSave, onClose }) {
+  const byName = new Map(exercises.map(x => [x.name.trim().toLowerCase(), x]));
   const isTemplate = kind === 'template';
   const [draft, setDraft] = useState(() => JSON.parse(JSON.stringify(initial || {
     id: newId(isTemplate ? 'tmpl' : 'meso'),
@@ -42,6 +48,22 @@ export default function RoutineEditor({ kind = 'meso', initial, videoLibrary = [
   const updEx = (di, bi, ei, patch) => updBlock(di, bi, {
     exercises: draft.days[di].blocks[bi].exercises.map((e, i) => (i === ei ? { ...e, ...patch } : e))
   });
+  // Al elegir un ejercicio de la biblioteca se completan video, series, descanso y nota (si están vacíos).
+  const setExName = (di, bi, ei, name) => {
+    const current = draft.days[di].blocks[bi].exercises[ei];
+    const lib = byName.get(name.trim().toLowerCase());
+    const patch = { name };
+    if (lib) {
+      patch.exerciseId = lib.id;
+      if (!current.videoId && lib.videoId) patch.videoId = lib.videoId;
+      if ((!current.setsReps || current.setsReps === '3x10') && lib.setsReps) patch.setsReps = lib.setsReps;
+      if (!current.rest && lib.rest) patch.rest = lib.rest;
+      if (!current.notes && lib.notes) patch.notes = lib.notes;
+    } else if (current.exerciseId) {
+      patch.exerciseId = null;
+    }
+    updEx(di, bi, ei, patch);
+  };
 
   const save = (e) => {
     e.preventDefault();
@@ -77,6 +99,11 @@ export default function RoutineEditor({ kind = 'meso', initial, videoLibrary = [
         </div>
 
         <div className="p-4 space-y-4 overflow-y-auto">
+          {exercises.length > 0 && (
+            <datalist id="exercise-library-list">
+              {exercises.map(x => <option key={x.id} value={x.name}>{x.muscleGroup}</option>)}
+            </datalist>
+          )}
           <div className="grid sm:grid-cols-2 gap-3 text-[11px] text-slate-300 font-semibold">
             <label>Nombre<input className={`${input} mt-1`} value={draft.name} onChange={(e) => set({ name: e.target.value })} placeholder={isTemplate ? 'Ej: Hipertrofia 4 días' : 'Ej: Mesociclo 8 (Noviembre)'} required /></label>
             {isTemplate ? (
@@ -105,6 +132,7 @@ export default function RoutineEditor({ kind = 'meso', initial, videoLibrary = [
                   </button>
                   <button type="button" className={iconBtn} disabled={di === 0} onClick={() => setDays(d => move(d, di, -1))} aria-label={`Subir día ${di + 1}`}><ArrowUp className="w-3.5 h-3.5" /></button>
                   <button type="button" className={iconBtn} disabled={di === draft.days.length - 1} onClick={() => setDays(d => move(d, di, 1))} aria-label={`Bajar día ${di + 1}`}><ArrowDown className="w-3.5 h-3.5" /></button>
+                  <button type="button" className={iconBtn} onClick={() => { const c = cloneDay(day); setDays(d => [...d.slice(0, di + 1), c, ...d.slice(di + 1)]); setOpenDay(c.id); }} aria-label={`Duplicar día ${di + 1}`} title="Duplicar día"><Copy className="w-3.5 h-3.5" /></button>
                   <button type="button" className={iconBtn} disabled={draft.days.length === 1} onClick={() => setDays(d => d.filter((_, i) => i !== di))} aria-label={`Eliminar día ${di + 1}`}><Trash2 className="w-3.5 h-3.5" /></button>
                 </div>
 
@@ -125,13 +153,16 @@ export default function RoutineEditor({ kind = 'meso', initial, videoLibrary = [
                           <label className="w-24 text-[11px] text-slate-400">Series
                             <input type="number" min="1" max="12" className={`${input} mt-1`} value={block.rounds} onChange={(e) => updBlock(di, bi, { rounds: e.target.value })} />
                           </label>
+                          <button type="button" className={iconBtn} disabled={bi === 0} onClick={() => updDay(di, { blocks: move(day.blocks, bi, -1) })} aria-label="Subir bloque"><ArrowUp className="w-3.5 h-3.5" /></button>
+                          <button type="button" className={iconBtn} disabled={bi === day.blocks.length - 1} onClick={() => updDay(di, { blocks: move(day.blocks, bi, 1) })} aria-label="Bajar bloque"><ArrowDown className="w-3.5 h-3.5" /></button>
+                          <button type="button" className={iconBtn} onClick={() => updDay(di, { blocks: [...day.blocks.slice(0, bi + 1), cloneBlock(block), ...day.blocks.slice(bi + 1)] })} aria-label="Duplicar bloque" title="Duplicar bloque"><Copy className="w-3.5 h-3.5" /></button>
                           <button type="button" className={iconBtn} disabled={day.blocks.length === 1}
                             onClick={() => updDay(di, { blocks: day.blocks.filter((_, i) => i !== bi) })} aria-label="Eliminar bloque"><Trash2 className="w-3.5 h-3.5" /></button>
                         </div>
 
                         {block.exercises.map((ex, ei) => (
                           <div key={ex.id} className="grid grid-cols-12 gap-1.5 items-center p-2 rounded-lg bg-slate-900/60 border border-slate-800">
-                            <input className={`${input} col-span-12 sm:col-span-4`} value={ex.name} onChange={(e) => updEx(di, bi, ei, { name: e.target.value })} placeholder="Ejercicio" aria-label="Nombre del ejercicio" />
+                            <input className={`${input} col-span-12 sm:col-span-4`} value={ex.name} onChange={(e) => setExName(di, bi, ei, e.target.value)} placeholder="Ejercicio (escribí o elegí de la biblioteca)" aria-label="Nombre del ejercicio" list={exercises.length ? 'exercise-library-list' : undefined} />
                             <input className={`${input} col-span-4 sm:col-span-2`} value={ex.setsReps} onChange={(e) => updEx(di, bi, ei, { setsReps: e.target.value })} placeholder="3x10" aria-label="Series y repeticiones" />
                             <input className={`${input} col-span-3 sm:col-span-2`} value={ex.defaultWeight} onChange={(e) => updEx(di, bi, ei, { defaultWeight: e.target.value })} placeholder="40 kg" aria-label="Carga sugerida" />
                             <select className={`${input} col-span-4 sm:col-span-3`} value={ex.videoId || ''} onChange={(e) => updEx(di, bi, ei, { videoId: e.target.value })} aria-label="Video de técnica">
@@ -140,6 +171,12 @@ export default function RoutineEditor({ kind = 'meso', initial, videoLibrary = [
                             </select>
                             <button type="button" className={`${iconBtn} col-span-1 justify-self-end`} disabled={block.exercises.length === 1}
                               onClick={() => updBlock(di, bi, { exercises: block.exercises.filter((_, i) => i !== ei) })} aria-label="Eliminar ejercicio"><Trash2 className="w-3.5 h-3.5" /></button>
+                            <div className="col-span-12 flex items-center gap-1 -mb-1">
+                              <button type="button" className={iconBtn} disabled={ei === 0} onClick={() => updBlock(di, bi, { exercises: move(block.exercises, ei, -1) })} aria-label="Subir ejercicio"><ArrowUp className="w-3 h-3" /></button>
+                              <button type="button" className={iconBtn} disabled={ei === block.exercises.length - 1} onClick={() => updBlock(di, bi, { exercises: move(block.exercises, ei, 1) })} aria-label="Bajar ejercicio"><ArrowDown className="w-3 h-3" /></button>
+                              <button type="button" className={iconBtn} onClick={() => updBlock(di, bi, { exercises: [...block.exercises.slice(0, ei + 1), cloneEx(ex), ...block.exercises.slice(ei + 1)] })} aria-label="Duplicar ejercicio" title="Duplicar ejercicio"><Copy className="w-3 h-3" /></button>
+                              {ex.exerciseId && <span className="text-[10px] text-volt font-semibold ml-1">De la biblioteca</span>}
+                            </div>
                             <input className={`${input} col-span-4 sm:col-span-3`} value={ex.rest || ''} onChange={(e) => updEx(di, bi, ei, { rest: e.target.value })} placeholder="Descanso: 90s" aria-label="Descanso" />
                             <input className={`${input} col-span-8 sm:col-span-9`} value={ex.notes || ''} onChange={(e) => updEx(di, bi, ei, { notes: e.target.value })} placeholder="Nota para el alumno (opcional): tempo, técnica, variante…" aria-label="Nota del ejercicio" />
                           </div>

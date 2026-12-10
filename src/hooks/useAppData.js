@@ -156,6 +156,14 @@ export function useAppData() {
       : uploadCoachPhoto(coachId, small, onProgress);
   }, [mode, coachId]);
 
+  // Logo de la marca del profe (PNG para conservar la transparencia).
+  const uploadLogo = useCallback(async (file, onProgress) => {
+    if (!file.type.startsWith('image/')) throw new Error('Elegí una imagen (PNG o JPG).');
+    const small = await compressImage(file, { maxSide: 256, png: true });
+    if (mode === 'local') { onProgress?.(100); return { url: await fileToDataURL(small), path: null }; }
+    return uploadCoachPhoto(coachId, small, onProgress);
+  }, [mode, coachId]);
+
   const deleteFile = useCallback(async (path) => {
     if (mode === 'cloud' && path) await deleteStorageFile(path);
   }, [mode]);
@@ -185,9 +193,9 @@ export function useAppData() {
 
   const actions = useMemo(() => ({
     upsert, remove, updateCoach, reset, uploadFile, createInvite, mercadoPagoLink,
-    uploadLibraryVideo, uploadProfilePhoto, deleteFile, connectMercadoPago, disconnectMP, updateOwnProfile
+    uploadLibraryVideo, uploadProfilePhoto, uploadLogo, deleteFile, connectMercadoPago, disconnectMP, updateOwnProfile
   }), [upsert, remove, updateCoach, reset, uploadFile, createInvite, mercadoPagoLink,
-    uploadLibraryVideo, uploadProfilePhoto, deleteFile, connectMercadoPago, disconnectMP, updateOwnProfile]);
+    uploadLibraryVideo, uploadProfilePhoto, uploadLogo, deleteFile, connectMercadoPago, disconnectMP, updateOwnProfile]);
 
   const auth = useMemo(() => ({
     signIn, signOut, signUpCoach, signUpStudent, resetPassword,

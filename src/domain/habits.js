@@ -1,6 +1,6 @@
 // Hábitos diarios: el registro "today" se reinicia cada día y el día anterior pasa al historial.
-import { todayISO, addDaysISO } from '../utils/helpers';
-import { emptyHabits } from './model';
+import { todayISO, addDaysISO } from '../utils/helpers.js';
+import { emptyHabits } from './model.js';
 
 export function dayCompliance(doc, day) {
   if (!doc || !day) return 0;
@@ -15,8 +15,8 @@ export function dayCompliance(doc, day) {
 }
 
 // Devuelve el documento con "today" correspondiente a hoy (sin escribir nada).
-export function resolveHabits(doc, studentId, today = todayISO()) {
-  const base = doc || emptyHabits(studentId);
+export function resolveHabits(doc, studentId, today = todayISO(), defaults = null) {
+  const base = doc || emptyHabits(studentId, defaults);
   if (base.today?.date === today) return base;
   const history = [...(base.history || [])];
   if (base.today?.date) {

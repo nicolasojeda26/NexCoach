@@ -34,7 +34,7 @@ export default function RoutinesView({ appState, currentRole, setSelectedVideo, 
   };
 
   const editorModal = editor && (
-    <RoutineEditor kind="meso" initial={editor.initial} videoLibrary={appState.videoLibrary}
+    <RoutineEditor kind="meso" initial={editor.initial} videoLibrary={appState.videoLibrary} exercises={appState.exercises || []}
       onSave={handleSaveFromEditor} onClose={() => setEditor(null)} />
   );
 
@@ -96,7 +96,7 @@ export default function RoutinesView({ appState, currentRole, setSelectedVideo, 
                 }}
                 className={`px-3.5 py-2 rounded-2xl text-xs font-black transition-all ${
                   selectedMesoId === meso.id
-                    ? 'bg-volt text-obsidian shadow-lg shadow-volt/20 scale-[1.02]'
+                    ? 'bg-volt text-ink shadow-lg shadow-volt/20 scale-[1.02]'
                     : 'bg-obsidian-surface text-slate-400 hover:text-white border border-slate-800 hover:border-slate-700'
                 }`}
               >

@@ -135,7 +135,7 @@ export default function TechniqueFeedbackView({ appState, currentRole, onAddSubm
         {currentRole === 'student' && (
           <button
             onClick={() => setIsSubmitModalOpen(true)}
-            className="flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs shadow-lg shadow-emerald-500/20 active:scale-95 transition-all self-start sm:self-auto"
+            className="flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-night font-black text-xs shadow-lg shadow-emerald-500/20 active:scale-95 transition-all self-start sm:self-auto"
           >
             <Upload className="w-4 h-4" />
             <span>Enviar Video de Técnica</span>
@@ -246,7 +246,7 @@ export default function TechniqueFeedbackView({ appState, currentRole, onAddSubm
                           </button>
                           <button
                             onClick={() => handleShareCorrectionOnWhatsApp(sub)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-[11px] transition-colors"
+                            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-night font-bold text-[11px] transition-colors"
                           >
                             <Send className="w-3 h-3" />
                             <span>Enviar por WhatsApp</span>
@@ -288,7 +288,7 @@ export default function TechniqueFeedbackView({ appState, currentRole, onAddSubm
                             </button>
                             <button
                               onClick={() => handleCoachSubmitReview(sub.id)}
-                              className="px-4 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs"
+                              className="px-4 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-night font-bold text-xs"
                             >
                               Guardar Devolución
                             </button>
@@ -297,7 +297,7 @@ export default function TechniqueFeedbackView({ appState, currentRole, onAddSubm
                       ) : (
                         <button
                           onClick={() => setSelectedReviewItem(sub)}
-                          className="flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs transition-colors shadow-lg shadow-emerald-500/20"
+                          className="flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-night font-black text-xs transition-colors shadow-lg shadow-emerald-500/20"
                         >
                           <MessageSquare className="w-4 h-4" />
                           <span>Escribir Devolución de Técnica</span>
@@ -350,7 +350,7 @@ export default function TechniqueFeedbackView({ appState, currentRole, onAddSubm
                     <label className="block text-slate-300 font-semibold mb-1" htmlFor="video-file">Subí el video desde tu celular (hasta 50 MB):</label>
                     <input id="video-file" type="file" accept="video/*" capture="environment"
                       onChange={(e) => { setVideoFile(e.target.files?.[0] || null); if (e.target.files?.[0]) setVideoUrl(''); }}
-                      className="w-full text-[11px] text-slate-300 file:mr-2 file:px-3 file:py-1.5 file:rounded-lg file:border-0 file:bg-emerald-500 file:text-slate-950 file:font-bold" />
+                      className="w-full text-[11px] text-slate-300 file:mr-2 file:px-3 file:py-1.5 file:rounded-lg file:border-0 file:bg-emerald-500 file:text-night file:font-bold" />
                     <span className="block text-center text-[10px] text-slate-500 mt-2">o pegá un link</span>
                   </div>
                 )}
@@ -390,7 +390,7 @@ export default function TechniqueFeedbackView({ appState, currentRole, onAddSubm
               <button
                 type="submit"
                 disabled={uploadPct !== null}
-                className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold disabled:opacity-60"
+                className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-night text-xs font-bold disabled:opacity-60"
               >
                 {uploadPct !== null ? `Subiendo ${uploadPct}%` : 'Enviar al Profesor'}
               </button>
