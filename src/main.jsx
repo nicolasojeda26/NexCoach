@@ -5,7 +5,10 @@ import '@fontsource-variable/plus-jakarta-sans';
 import App from './App.jsx';
 import './index.css';
 import { setupPlatform } from './platform/setup';
+import { applySavedTheme } from './theme';
 
+// Colores de la última vez (evita que la app arranque con los colores de fábrica).
+applySavedTheme();
 setupPlatform();
 
 ReactDOM.createRoot(document.getElementById('root')).render(

@@ -80,7 +80,7 @@ export default function AuthScreen({ data }) {
               <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-slate-950 border border-slate-800" role="tablist" aria-label="Tipo de cuenta">
                 {[['coach', 'Soy profe', ShieldCheck], ['student', 'Soy alumno', UserCheck]].map(([id, label, Icon]) => (
                   <button key={id} type="button" role="tab" aria-selected={role === id} onClick={() => setRole(id)}
-                    className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-black transition-colors ${role === id ? 'bg-emerald-500 text-slate-950' : 'text-slate-400 hover:text-white'}`}>
+                    className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-black transition-colors ${role === id ? 'bg-emerald-500 text-night' : 'text-slate-400 hover:text-white'}`}>
                     <Icon className="w-4 h-4" aria-hidden="true" />{label}
                   </button>
                 ))}

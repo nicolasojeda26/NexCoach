@@ -10,10 +10,12 @@ import {
   ArrowRight,
   BookOpen,
   Edit2,
-  Trash2
+  Trash2,
+  CopyPlus,
+  Search
 } from 'lucide-react';
 import RoutineEditor from '../components/RoutineEditor';
-import { countExercises } from '../domain/model';
+import { countExercises, cloneDays, newId } from '../domain/model';
 import { useEscape } from '../hooks/useEscape';
 
 export default function RoutineTemplatesView({ appState, onApplyTemplate, onSaveTemplate, onDeleteTemplate }) {
@@ -26,7 +28,20 @@ export default function RoutineTemplatesView({ appState, onApplyTemplate, onSave
   const [mesoTargetName, setMesoTargetName] = useState('');
   const [assignedMessage, setAssignedMessage] = useState(null);
 
-  const templates = appState.routineTemplates || [];
+  const [query, setQuery] = useState('');
+  const [category, setCategory] = useState('');
+  const allTemplates = appState.routineTemplates || [];
+  const categories = [...new Set(allTemplates.map(t => t.category).filter(Boolean))].sort();
+  const q = query.trim().toLowerCase();
+  const templates = allTemplates.filter(t => (!category || t.category === category)
+    && (!q || `${t.name} ${t.description || ''} ${t.category || ''}`.toLowerCase().includes(q)));
+
+  const handleDuplicate = (tmpl) => onSaveTemplate({
+    ...tmpl,
+    id: newId('tmpl'),
+    name: `${tmpl.name} (copia)`,
+    days: cloneDays(tmpl.days || [])
+  });
 
   const handleOpenAssign = (tmpl) => {
     setSelectedTemplate(tmpl);
@@ -86,6 +101,26 @@ export default function RoutineTemplatesView({ appState, onApplyTemplate, onSave
         </div>
       )}
 
+      {allTemplates.length > 0 && (
+        <div className="flex flex-col sm:flex-row gap-2">
+          <label className="relative flex-1">
+            <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar plantilla…" aria-label="Buscar plantilla"
+              className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-white text-xs focus:outline-none focus:border-volt" />
+          </label>
+          {categories.length > 1 && (
+            <select value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Filtrar por categoría"
+              className="px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-white text-xs focus:outline-none focus:border-volt">
+              <option value="">Todas las categorías</option>
+              {categories.map(c => <option key={c} value={c}>{c}</option>)}
+            </select>
+          )}
+        </div>
+      )}
+      {allTemplates.length > 0 && templates.length === 0 && (
+        <p className="text-xs text-slate-400">No hay plantillas que coincidan con la búsqueda.</p>
+      )}
+
       {/* Templates Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {templates.map(tmpl => (
@@ -125,12 +160,14 @@ export default function RoutineTemplatesView({ appState, onApplyTemplate, onSave
             <div className="pt-2 flex gap-2">
               <button onClick={() => setEditor({ initial: tmpl })} aria-label={`Editar plantilla ${tmpl.name}`}
                 className="p-2.5 rounded-xl border border-slate-700 text-slate-300 hover:text-white"><Edit2 className="w-3.5 h-3.5" /></button>
+              <button onClick={() => handleDuplicate(tmpl)} aria-label={`Duplicar plantilla ${tmpl.name}`} title="Duplicar"
+                className="p-2.5 rounded-xl border border-slate-700 text-slate-300 hover:text-white"><CopyPlus className="w-3.5 h-3.5" /></button>
               <button onClick={() => window.confirm(`¿Eliminar la plantilla "${tmpl.name}"?`) && onDeleteTemplate(tmpl.id)} aria-label={`Eliminar plantilla ${tmpl.name}`}
                 className="p-2.5 rounded-xl border border-slate-800 text-slate-400 hover:text-rose-400"><Trash2 className="w-3.5 h-3.5" /></button>
               <button
                 disabled={!tmpl.days?.length || !activeStudents.length}
                 onClick={() => handleOpenAssign(tmpl)}
-                className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs shadow-lg shadow-emerald-500/20 active:scale-95 transition-all disabled:opacity-40"
+                className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-night font-black text-xs shadow-lg shadow-emerald-500/20 active:scale-95 transition-all disabled:opacity-40"
               >
                 <Copy className="w-3.5 h-3.5" />
                 <span>Asignar a un Alumno</span>
@@ -196,7 +233,7 @@ export default function RoutineTemplatesView({ appState, onApplyTemplate, onSave
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold"
+                className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-night text-xs font-bold"
               >
                 Confirmar Asignación
               </button>
@@ -205,7 +242,7 @@ export default function RoutineTemplatesView({ appState, onApplyTemplate, onSave
         </div>
       )}
       {editor && (
-        <RoutineEditor kind="template" initial={editor.initial} videoLibrary={appState.videoLibrary}
+        <RoutineEditor kind="template" initial={editor.initial} videoLibrary={appState.videoLibrary} exercises={appState.exercises || []}
           onSave={async (t) => { const ok = await onSaveTemplate(t); if (ok !== false) setEditor(null); }}
           onClose={() => setEditor(null)} />
       )}

@@ -60,6 +60,19 @@ Aplicación web y PWA mobile-first completa para preparadores físicos y alumnos
 
 ---
 
+## 🎨 Personalizable
+
+Desde **Personalizar App** el profe adapta todo sin tocar código:
+- **Marca:** nombre de la app, logo, colores (8 combinaciones o colores propios), tema claro/oscuro y bordes. Se ve en vivo antes de guardar.
+- **Secciones y menú:** prender/apagar secciones, renombrarlas, ordenarlas y elegir cuáles van en la barra del celular.
+- **Medidas y fuerza:** medidas corporales y ejercicios de los test definidos por el profe (unidad, objetivo, cuáles suman al total).
+- **Ficha del alumno:** datos extra (texto, número, fecha, lista, sí/no) y si el alumno los ve.
+- **Hábitos:** metas y checklist por defecto, aplicables a todos los alumnos.
+- **Inicio del alumno:** mensaje de bienvenida y qué tarjetas ve.
+- **Biblioteca de ejercicios:** ejercicios propios con video, series y descanso; el editor de rutinas los autocompleta.
+
+Cada alumno, desde **Mi perfil**, elige tema, tamaño de letra, kilos o libras y qué ve en su inicio.
+
 ## ⚙️ Puesta en marcha
 
 Firebase, Mercado Pago y bloqueo por cuota: ver [`CONFIGURACION.md`](CONFIGURACION.md). App Android: ver [`ANDROID.md`](ANDROID.md).

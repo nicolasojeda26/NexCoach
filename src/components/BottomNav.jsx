@@ -1,51 +1,23 @@
 import React, { useState } from 'react';
 import { useEscape } from '../hooks/useEscape';
-import {
-  LayoutDashboard,
-  Dumbbell,
-  CalendarDays,
-  Users,
-  CreditCard,
-  Ruler,
-  TrendingUp,
-  Video,
-  MoreHorizontal,
-  X,
-  MessageSquare,
-  Droplets,
-  Layers,
-  Printer,
-  Award,
-  Settings,
-  ShieldCheck,
-  UserCircle2
-} from 'lucide-react';
+import { MoreHorizontal, X, Printer, Award } from 'lucide-react';
+import { getNavModules, isExtraEnabled } from '../domain/custom';
+import { NAV_ICONS, navBadges } from './navIcons';
 
 export default function BottomNav({ currentTab, setCurrentTab, currentRole, appState, onOpenReport, onOpenBadges }) {
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   useEscape(showMoreMenu, () => setShowMoreMenu(false));
-  const pendingCount = appState.payments.filter(p => p.status === 'overdue' || p.status === 'pending').length;
-  const pendingReviews = (appState.techniqueSubmissions || []).filter(s => s.status === 'pending').length;
-
-  // Coach bottom nav items
-  const coachItems = [
-    { id: 'dashboard', label: 'Inicio', icon: LayoutDashboard },
-    { id: 'feedback', label: 'Videos', icon: MessageSquare, badge: pendingReviews > 0 ? pendingReviews : null },
-    { id: 'routines', label: 'Rutinas', icon: CalendarDays },
-    { id: 'payments', label: 'Pagos', icon: CreditCard, badge: pendingCount > 0 ? pendingCount : null },
+  // Barra inferior: las secciones "fijadas" por el profe (hasta 4); el resto va a "Más".
+  const all = getNavModules(appState.coach, currentRole).map(m => ({ ...m, Icon: NAV_ICONS[m.icon] || NAV_ICONS.LayoutDashboard }));
+  const badges = navBadges(appState, currentRole);
+  const pinned = (all.filter(m => m.pinned).length ? all.filter(m => m.pinned) : all).slice(0, 4);
+  const pinnedIds = new Set(pinned.map(m => m.id));
+  const items = [
+    ...pinned.map(m => ({ id: m.id, label: m.short, icon: m.Icon, highlight: m.highlight && currentRole === 'student', badge: badges[m.id] })),
     { id: 'more', label: 'Más', icon: MoreHorizontal, isMore: true }
   ];
-
-  // Student bottom nav items
-  const studentItems = [
-    { id: 'workout', label: 'Entrenar', icon: Dumbbell, highlight: true },
-    { id: 'routines', label: 'Rutina', icon: CalendarDays },
-    { id: 'habits', label: 'Hábitos', icon: Droplets },
-    { id: 'payments', label: 'Mi Cuota', icon: CreditCard },
-    { id: 'more', label: 'Más', icon: MoreHorizontal, isMore: true }
-  ];
-
-  const items = currentRole === 'coach' ? coachItems : studentItems;
+  const showReport = isExtraEnabled(appState.coach, 'report');
+  const showBadges = isExtraEnabled(appState.coach, 'badges');
 
   const handleItemClick = (item) => {
     if (item.isMore) {
@@ -56,23 +28,7 @@ export default function BottomNav({ currentTab, setCurrentTab, currentRole, appS
     }
   };
 
-  const moreSubItems = currentRole === 'coach' ? [
-    { id: 'students', label: 'Fichas de Alumnos', icon: Users },
-    { id: 'templates', label: 'Plantillas de Rutina', icon: Layers },
-    { id: 'habits', label: 'Hábitos & Nutrición', icon: Droplets },
-    { id: 'anthropometry', label: 'Medidas Corporales', icon: Ruler },
-    { id: 'strength', label: 'Fuerza & Kilos Movidos', icon: TrendingUp },
-    { id: 'videos', label: 'Videoteca de Técnica', icon: Video },
-    { id: 'users', label: 'Usuarios y Accesos', icon: ShieldCheck },
-    { id: 'settings', label: 'Configuración', icon: Settings }
-  ] : [
-    { id: 'dashboard', label: 'Resumen General', icon: LayoutDashboard },
-    { id: 'feedback', label: 'Corrección de Video', icon: MessageSquare },
-    { id: 'anthropometry', label: 'Mis Medidas', icon: Ruler },
-    { id: 'strength', label: 'Fuerza & RMs', icon: TrendingUp },
-    { id: 'videos', label: 'Videoteca de Técnica', icon: Video },
-    { id: 'profile', label: 'Mi Perfil', icon: UserCircle2 }
-  ];
+  const moreSubItems = all.filter(m => !pinnedIds.has(m.id)).map(m => ({ id: m.id, label: m.label, icon: m.Icon }));
 
   return (
     <>
@@ -81,7 +37,7 @@ export default function BottomNav({ currentTab, setCurrentTab, currentRole, appS
         <div className="md:hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm animate-fadeIn flex flex-col justify-end">
           <div className="bg-slate-900 border-t border-slate-800 rounded-t-3xl p-5 pb-10 space-y-4 shadow-2xl max-h-[80vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-2 border-b border-slate-800">
-              <span className="text-sm font-black text-white">Menú Completo NexCoach</span>
+              <span className="text-sm font-black text-white">Menú</span>
               <button
                 onClick={() => setShowMoreMenu(false)}
                 className="p-1 rounded-full bg-slate-800 text-slate-400 hover:text-white"
@@ -91,8 +47,8 @@ export default function BottomNav({ currentTab, setCurrentTab, currentRole, appS
             </div>
 
             {/* Quick Special Modals */}
-            <div className="grid grid-cols-2 gap-2 pb-2">
-              <button
+            {(showReport || showBadges) && <div className="grid grid-cols-2 gap-2 pb-2">
+              {showReport && <button
                 onClick={() => {
                   setShowMoreMenu(false);
                   onOpenReport();
@@ -101,19 +57,19 @@ export default function BottomNav({ currentTab, setCurrentTab, currentRole, appS
               >
                 <Printer className="w-4 h-4 shrink-0" />
                 <span>Informe PDF</span>
-              </button>
+              </button>}
 
-              <button
+              {showBadges && <button
                 onClick={() => {
                   setShowMoreMenu(false);
                   onOpenBadges();
                 }}
-                className="flex items-center gap-2 p-3 rounded-2xl bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 font-bold text-xs"
+                className="flex items-center gap-2 p-3 rounded-2xl bg-cyber/15 border border-cyber/30 text-cyber font-bold text-xs"
               >
                 <Award className="w-4 h-4 shrink-0" />
                 <span>Récords & PRs</span>
-              </button>
-            </div>
+              </button>}
+            </div>}
 
             {/* Secondary navigation items */}
             <div className="grid grid-cols-2 gap-2">
@@ -130,11 +86,11 @@ export default function BottomNav({ currentTab, setCurrentTab, currentRole, appS
                     }}
                     className={`flex items-center gap-2.5 p-3 rounded-2xl border text-left transition-all ${
                       isActive
-                        ? 'bg-volt text-obsidian font-black border-volt shadow-lg shadow-volt/20'
+                        ? 'bg-volt text-ink font-black border-volt shadow-lg shadow-volt/20'
                         : 'bg-obsidian-surface border-slate-800 text-slate-300 hover:border-slate-700'
                     }`}
                   >
-                    <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-obsidian' : 'text-volt'}`} />
+                    <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-ink' : 'text-volt'}`} />
                     <span className="text-xs font-semibold leading-tight">{sub.label}</span>
                   </button>
                 );
@@ -155,6 +111,7 @@ export default function BottomNav({ currentTab, setCurrentTab, currentRole, appS
             return (
               <button
                 key={item.id}
+                data-bottom-nav={item.id}
                 onClick={() => handleItemClick(item)}
                 aria-current={isActive ? 'page' : undefined}
                 aria-expanded={item.isMore ? showMoreMenu : undefined}
@@ -173,7 +130,7 @@ export default function BottomNav({ currentTab, setCurrentTab, currentRole, appS
                     ? 'bg-volt-neon/15 text-volt-neon ring-1 ring-volt-neon/30'
                     : ''
                 }`}>
-                  <Icon className={`w-5 h-5 ${item.highlight ? 'text-slate-950 fill-slate-950' : ''}`} />
+                  <Icon className={`w-5 h-5 ${item.highlight ? 'text-ink fill-ink' : ''}`} />
                   {item.badge && (
                     <span className="absolute -top-1 -right-1.5 w-4 h-4 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center shadow-md">
                       {item.badge}

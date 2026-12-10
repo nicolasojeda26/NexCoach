@@ -14,65 +14,51 @@ import {
 } from 'lucide-react';
 import EditRecordModal from '../components/EditRecordModal';
 import { Edit2 } from 'lucide-react';
+import { getMeasureFields, GOAL_LABELS } from '../domain/custom';
 
 export default function AnthropometryView({ appState, onAddMeasurement, currentRole, onUpdateRecord, onDeleteRecord }) {
   const [editingRow, setEditingRow] = useState(null);
-  const [selectedMetric, setSelectedMetric] = useState('gluteos');
+  const fields = getMeasureFields(appState.coach);
+  const [selectedMetricRaw, setSelectedMetric] = useState(null);
   const [chartType, setChartType] = useState('area'); // 'area' | 'bar'
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [hoveredPoint, setHoveredPoint] = useState(null);
 
-  const metricsInfo = {
-    gluteos: { label: 'Glúteos', color: '#10f59b', gradient: 'from-[#10f59b] to-[#00e5ff]', unit: 'cm' },
-    muslos: { label: 'Muslos', color: '#00e5ff', gradient: 'from-[#00e5ff] to-[#3b82f6]', unit: 'cm' },
-    abdomen: { label: 'Abdomen Bajo', color: '#f59e0b', gradient: 'from-amber-400 to-orange-500', unit: 'cm' },
-    hombros: { label: 'Hombros', color: '#a855f7', gradient: 'from-purple-400 to-pink-500', unit: 'cm' },
-    pecho: { label: 'Pecho', color: '#f43f5e', gradient: 'from-rose-500 to-red-400', unit: 'cm' },
-    gemelos: { label: 'Gemelos', color: '#6366f1', gradient: 'from-indigo-500 to-cyan-400', unit: 'cm' },
-    biceps: { label: 'Bíceps', color: '#14b8a6', gradient: 'from-teal-400 to-emerald-400', unit: 'cm' }
-  };
+  // Campos definidos por el profe (o los de siempre si no tocó nada).
+  const metricsInfo = Object.fromEntries(fields.map(f => [f.key, f]));
+  const selectedMetric = metricsInfo[selectedMetricRaw] ? selectedMetricRaw : (fields[0]?.key || '');
+  const fmt = (v) => (v === undefined || v === null || v === '' || Number.isNaN(Number(v)) ? '—' : v);
+  const unitOf = (key) => metricsInfo[key]?.unit || '';
 
   const anthropometry = appState.scoped.anthropometry;
   const DATA_EMPTY = anthropometry.length === 0;
-  const firstMeso = anthropometry[0];
-  const lastMeso = anthropometry[anthropometry.length - 1];
 
   // Form state
   const [newMesoName, setNewMesoName] = useState(`Mesociclo ${anthropometry.length + 1}`);
-  const [formData, setFormData] = useState({
-    gemelos: 34,
-    muslos: 53,
-    gluteos: 97,
-    abdomen: 78,
-    hombros: 101,
-    biceps: 28.5,
-    pecho: 91
-  });
+  // El formulario arranca con los valores del último control (más rápido de completar).
+  const [formData, setFormData] = useState(() => Object.fromEntries(fields.map(f => [f.key, anthropometry[anthropometry.length - 1]?.[f.key] ?? ''])));
 
   const handleFormSubmit = (e) => {
     e.preventDefault();
-    onAddMeasurement({
-      mesociclo: newMesoName,
-      gemelos: Number(formData.gemelos),
-      muslos: Number(formData.muslos),
-      gluteos: Number(formData.gluteos),
-      abdomen: Number(formData.abdomen),
-      hombros: Number(formData.hombros),
-      biceps: Number(formData.biceps),
-      pecho: Number(formData.pecho)
-    });
+    const values = {};
+    fields.forEach(f => { if (formData[f.key] !== '' && formData[f.key] !== undefined) values[f.key] = Number(formData[f.key]); });
+    onAddMeasurement({ mesociclo: newMesoName, ...values });
     setIsModalOpen(false);
   };
 
+  // Variación entre el primer y el último control que tienen ese dato.
+  const withValue = (metric) => anthropometry.filter(m => m[metric] !== '' && m[metric] !== null && m[metric] !== undefined && Number.isFinite(Number(m[metric])));
   const getDelta = (metric) => {
-    if (!firstMeso || !lastMeso) return 0;
-    return (lastMeso[metric] - firstMeso[metric]).toFixed(1);
+    const rows = withValue(metric);
+    if (rows.length < 1) return 0;
+    return (rows[rows.length - 1][metric] - rows[0][metric]).toFixed(1);
   };
 
   // SVG Area Chart calculations
-  const values = anthropometry.map(m => m[selectedMetric] || 0);
-  const minVal = Math.min(...values) - 2;
-  const maxVal = Math.max(...values) + 2;
+  const chartRows = withValue(selectedMetric);
+  const values = chartRows.map(m => Number(m[selectedMetric]));
+  const minVal = (values.length ? Math.min(...values) : 0) - 2;
+  const maxVal = (values.length ? Math.max(...values) : 0) + 2;
   const range = maxVal - minVal || 1;
 
   const svgWidth = 600;
@@ -83,7 +69,7 @@ export default function AnthropometryView({ appState, onAddMeasurement, currentR
   const points = values.map((val, idx) => {
     const x = paddingX + (idx / (values.length - 1 || 1)) * (svgWidth - paddingX * 2);
     const y = svgHeight - paddingY - ((val - minVal) / range) * (svgHeight - paddingY * 2);
-    return { x, y, val, mesociclo: anthropometry[idx].mesociclo };
+    return { x, y, val, mesociclo: chartRows[idx].mesociclo };
   });
 
   // Generate smooth SVG curve path using cubic bezier
@@ -125,7 +111,7 @@ export default function AnthropometryView({ appState, onAddMeasurement, currentR
               Antropometría & Progresión de Perímetros
             </h1>
             <p className="text-xs md:text-sm text-slate-400 max-w-xl">
-              Registro longitudinal de centímetros (cm) a lo largo de los mesociclos para medir composición corporal e hipertrofia selectiva.
+              Registro de las medidas a lo largo de los controles para ver la evolución de la composición corporal.
             </p>
           </div>
 
@@ -149,14 +135,9 @@ export default function AnthropometryView({ appState, onAddMeasurement, currentR
       ) : (<>
       {/* KPI Delta Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
-        {[
-          { key: 'gluteos', title: 'Glúteos', goal: 'Aumento' },
-          { key: 'muslos', title: 'Muslos', goal: 'Aumento' },
-          { key: 'abdomen', title: 'Abdomen Bajo', goal: 'Reducción' },
-          { key: 'hombros', title: 'Hombros', goal: 'Amplitud' }
-        ].map(item => {
+        {(fields.filter(f => f.kpi).length ? fields.filter(f => f.kpi) : fields).slice(0, 4).map(f => ({ key: f.key, title: f.label, goal: GOAL_LABELS[f.goal || 'up'], dir: f.goal || 'up' })).map(item => {
           const delta = Number(getDelta(item.key));
-          const isFavorable = item.key === 'abdomen' ? delta <= 0 : delta >= 0;
+          const isFavorable = item.dir === 'down' ? delta <= 0 : item.dir === 'none' ? Math.abs(delta) < 1 : delta >= 0;
           return (
             <div
               key={item.key}
@@ -174,18 +155,18 @@ export default function AnthropometryView({ appState, onAddMeasurement, currentR
                 </span>
               </div>
               <div className="flex items-baseline gap-2 mt-2">
-                <span className="text-2xl font-black text-white">{lastMeso[item.key]}</span>
-                <span className="text-xs font-bold text-slate-400">cm</span>
+                <span className="text-2xl font-black text-white">{fmt(withValue(item.key).slice(-1)[0]?.[item.key])}</span>
+                <span className="text-xs font-bold text-slate-400">{unitOf(item.key)}</span>
                 <span className={`text-xs font-black flex items-center gap-0.5 ml-auto ${
                   isFavorable ? 'text-volt' : 'text-amber-400'
                 }`}>
                   {delta > 0 ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
-                  {delta > 0 ? `+${delta}` : delta} cm
+                  {delta > 0 ? `+${delta}` : delta} {unitOf(item.key)}
                 </span>
               </div>
               <div className="mt-2 pt-2 border-t border-slate-800/60 flex items-center justify-between text-[10px] text-slate-500 font-mono">
-                <span>Inicio: {firstMeso[item.key]} cm</span>
-                <span className="text-volt/70">Meso 1 → 6</span>
+                <span>Inicio: {fmt(withValue(item.key)[0]?.[item.key])} {unitOf(item.key)}</span>
+                <span className="text-volt/70">{withValue(item.key).length} controles</span>
               </div>
             </div>
           );
@@ -202,10 +183,10 @@ export default function AnthropometryView({ appState, onAddMeasurement, currentR
             </div>
             <div>
               <h2 className="text-lg font-black text-white">
-                Evolución de {metricsInfo[selectedMetric].label}
+                Evolución de {metricsInfo[selectedMetric]?.label}
               </h2>
               <p className="text-xs text-slate-400">
-                Variación neta: <span className="font-bold text-volt">{getDelta(selectedMetric) > 0 ? `+${getDelta(selectedMetric)}` : getDelta(selectedMetric)} cm</span> desde el Mesociclo 1
+                Variación neta: <span className="font-bold text-volt">{getDelta(selectedMetric) > 0 ? `+${getDelta(selectedMetric)}` : getDelta(selectedMetric)} {unitOf(selectedMetric)}</span> desde el primer control
               </p>
             </div>
           </div>
@@ -216,7 +197,7 @@ export default function AnthropometryView({ appState, onAddMeasurement, currentR
               <button
                 onClick={() => setChartType('area')}
                 className={`p-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1 ${
-                  chartType === 'area' ? 'bg-volt text-obsidian shadow' : 'text-slate-400 hover:text-white'
+                  chartType === 'area' ? 'bg-volt text-ink shadow' : 'text-slate-400 hover:text-white'
                 }`}
                 title="Curva suave"
               >
@@ -226,7 +207,7 @@ export default function AnthropometryView({ appState, onAddMeasurement, currentR
               <button
                 onClick={() => setChartType('bar')}
                 className={`p-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1 ${
-                  chartType === 'bar' ? 'bg-volt text-obsidian shadow' : 'text-slate-400 hover:text-white'
+                  chartType === 'bar' ? 'bg-volt text-ink shadow' : 'text-slate-400 hover:text-white'
                 }`}
                 title="Barras"
               >
@@ -237,13 +218,13 @@ export default function AnthropometryView({ appState, onAddMeasurement, currentR
 
             {/* Metric Selector Pills */}
             <div className="flex items-center gap-1.5 overflow-x-auto py-1 max-w-full">
-              {Object.keys(metricsInfo).map(key => (
+              {fields.map(f => f.key).map(key => (
                 <button
                   key={key}
                   onClick={() => setSelectedMetric(key)}
                   className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
                     selectedMetric === key
-                      ? 'bg-volt text-obsidian shadow-lg shadow-volt/20'
+                      ? 'bg-volt text-ink shadow-lg shadow-volt/20'
                       : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800 hover:border-slate-700'
                   }`}
                 >
@@ -262,14 +243,14 @@ export default function AnthropometryView({ appState, onAddMeasurement, currentR
                 <svg viewBox={`0 0 ${svgWidth} ${svgHeight}`} className="w-full h-64 overflow-visible">
                   <defs>
                     <linearGradient id="cyberVoltAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#10f59b" stopOpacity="0.35" />
-                      <stop offset="60%" stopColor="#00e5ff" stopOpacity="0.1" />
-                      <stop offset="100%" stopColor="#04070e" stopOpacity="0" />
+                      <stop offset="0%" style={{ stopColor: 'rgb(var(--c-brand))', stopOpacity: 0.35 }} />
+                      <stop offset="60%" style={{ stopColor: 'rgb(var(--c-accent))', stopOpacity: 0.1 }} />
+                      <stop offset="100%" style={{ stopColor: 'rgb(var(--c-bg))', stopOpacity: 0 }} />
                     </linearGradient>
                     <linearGradient id="cyberVoltStrokeGrad" x1="0" y1="0" x2="1" y2="0">
-                      <stop offset="0%" stopColor="#10f59b" />
-                      <stop offset="50%" stopColor="#00e5ff" />
-                      <stop offset="100%" stopColor="#10f59b" />
+                      <stop offset="0%" style={{ stopColor: 'rgb(var(--c-brand))' }} />
+                      <stop offset="50%" style={{ stopColor: 'rgb(var(--c-accent))' }} />
+                      <stop offset="100%" style={{ stopColor: 'rgb(var(--c-brand))' }} />
                     </linearGradient>
                     <filter id="neonGlow" x="-20%" y="-20%" width="140%" height="140%">
                       <feGaussianBlur stdDeviation="3" result="blur" />
@@ -291,14 +272,14 @@ export default function AnthropometryView({ appState, onAddMeasurement, currentR
                           y1={y}
                           x2={svgWidth - paddingX}
                           y2={y}
-                          stroke="#1e293b"
+                          style={{ stroke: 'rgb(var(--slate-800))' }}
                           strokeDasharray="4 4"
                           strokeWidth="1"
                         />
                         <text
                           x={paddingX - 10}
                           y={y + 4}
-                          fill="#64748b"
+                          style={{ fill: 'rgb(var(--slate-500))' }}
                           fontSize="10"
                           textAnchor="end"
                           fontFamily="monospace"
@@ -339,7 +320,7 @@ export default function AnthropometryView({ appState, onAddMeasurement, currentR
                             cx={pt.x}
                             cy={pt.y}
                             r="12"
-                            fill="#10f59b"
+                            style={{ fill: 'rgb(var(--c-brand))' }}
                             fillOpacity="0.2"
                             className="animate-ping"
                           />
@@ -348,8 +329,7 @@ export default function AnthropometryView({ appState, onAddMeasurement, currentR
                           cx={pt.x}
                           cy={pt.y}
                           r={isHovered ? 7 : isLatest ? 6 : 4.5}
-                          fill={isLatest ? '#10f59b' : '#00e5ff'}
-                          stroke="#04070e"
+                          style={{ fill: isLatest ? 'rgb(var(--c-brand))' : 'rgb(var(--c-accent))', stroke: 'rgb(var(--c-bg))' }}
                           strokeWidth="2.5"
                           className="transition-all duration-200"
                         />
@@ -357,24 +337,24 @@ export default function AnthropometryView({ appState, onAddMeasurement, currentR
                         <text
                           x={pt.x}
                           y={pt.y - 12}
-                          fill={isLatest ? '#10f59b' : '#e2e8f0'}
+                          style={{ fill: isLatest ? 'rgb(var(--c-brand))' : 'rgb(var(--slate-200))' }}
                           fontSize={isHovered ? '13' : '11'}
                           fontWeight="bold"
                           textAnchor="middle"
                           fontFamily="monospace"
                         >
-                          {pt.val} cm
+                          {pt.val} {unitOf(selectedMetric)}
                         </text>
                         {/* Mesocycle label */}
                         <text
                           x={pt.x}
                           y={svgHeight - 10}
-                          fill="#94a3b8"
+                          style={{ fill: 'rgb(var(--slate-400))' }}
                           fontSize="10"
                           fontWeight="600"
                           textAnchor="middle"
                         >
-                          Meso {idx + 1}
+                          {String(pt.mesociclo || `#${idx + 1}`).replace(/^Mesociclo\s*/i, 'Meso ').slice(0, 12)}
                         </text>
                       </g>
                     );
@@ -384,18 +364,18 @@ export default function AnthropometryView({ appState, onAddMeasurement, currentR
             </div>
           ) : (
             /* Bar Chart alternative */
-            <div className="grid grid-cols-6 gap-2 sm:gap-4 items-end h-60 pt-6">
-              {anthropometry.map((m, idx) => {
-                const val = m[selectedMetric] || 0;
+            <div className="grid gap-2 sm:gap-4 items-end h-60 pt-6" style={{ gridTemplateColumns: `repeat(${Math.max(1, chartRows.length)}, minmax(0, 1fr))` }}>
+              {chartRows.map((m, idx) => {
+                const val = Number(m[selectedMetric]) || 0;
                 const heightPct = Math.round((val / (maxVal * 1.05)) * 100);
-                const isLatest = idx === anthropometry.length - 1;
+                const isLatest = idx === chartRows.length - 1;
 
                 return (
-                  <div key={m.mesociclo} className="flex flex-col items-center gap-2 h-full justify-end group">
+                  <div key={m.id || m.mesociclo} className="flex flex-col items-center gap-2 h-full justify-end group">
                     <span className={`text-[11px] sm:text-xs font-mono font-bold transition-transform group-hover:scale-110 ${
                       isLatest ? 'text-volt font-black' : 'text-slate-300'
                     }`}>
-                      {val} cm
+                      {val} {unitOf(selectedMetric)}
                     </span>
                     <div className="w-full max-w-[48px] bg-slate-950 rounded-t-xl overflow-hidden h-full flex items-end border border-slate-800">
                       <div
@@ -408,7 +388,7 @@ export default function AnthropometryView({ appState, onAddMeasurement, currentR
                       />
                     </div>
                     <span className="text-[10px] text-slate-400 font-semibold truncate max-w-full text-center">
-                      Meso {idx + 1}
+                      {String(m.mesociclo || `#${idx + 1}`).replace(/^Mesociclo\s*/i, 'Meso ').slice(0, 12)}
                     </span>
                   </div>
                 );
@@ -425,20 +405,14 @@ export default function AnthropometryView({ appState, onAddMeasurement, currentR
             <Layers className="w-4 h-4 text-volt" />
             <h3 className="text-sm font-black text-white">Tabla Histórica Completa por Mesociclo</h3>
           </div>
-          <span className="text-xs font-mono text-slate-400">{anthropometry.length} mesociclos computados</span>
+          <span className="text-xs font-mono text-slate-400">{anthropometry.length} controles</span>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-obsidian-surface border-b border-slate-800 text-slate-400 uppercase font-mono text-[11px]">
               <tr>
                 <th className="py-3.5 px-4">Mesociclo</th>
-                <th className="py-3.5 px-4">Gemelos</th>
-                <th className="py-3.5 px-4">Muslos</th>
-                <th className="py-3.5 px-4 text-volt">Glúteos</th>
-                <th className="py-3.5 px-4">Abdomen</th>
-                <th className="py-3.5 px-4">Hombros</th>
-                <th className="py-3.5 px-4">Bíceps</th>
-                <th className="py-3.5 px-4">Pecho</th>
+                {fields.map((f, i) => <th key={f.key} className={`py-3.5 px-4 whitespace-nowrap ${i === 0 ? 'text-volt' : ''}`}>{f.label}</th>)}
                 {currentRole === 'coach' && <th className="py-3.5 px-4"><span className="sr-only">Editar</span></th>}
               </tr>
             </thead>
@@ -455,18 +429,14 @@ export default function AnthropometryView({ appState, onAddMeasurement, currentR
                     <td className="py-3.5 px-4 font-bold text-white flex items-center gap-2">
                       <span className="text-volt">{row.mesociclo}</span>
                       {isLatest && (
-                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-volt text-obsidian font-black">
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-volt text-ink font-black">
                           ACTUAL
                         </span>
                       )}
                     </td>
-                    <td className="py-3.5 px-4 text-slate-300">{row.gemelos} cm</td>
-                    <td className="py-3.5 px-4 text-slate-300">{row.muslos} cm</td>
-                    <td className="py-3.5 px-4 font-black text-volt">{row.gluteos} cm</td>
-                    <td className="py-3.5 px-4 text-slate-300">{row.abdomen} cm</td>
-                    <td className="py-3.5 px-4 text-slate-300">{row.hombros} cm</td>
-                    <td className="py-3.5 px-4 text-slate-300">{row.biceps} cm</td>
-                    <td className="py-3.5 px-4 text-slate-300">{row.pecho} cm</td>
+                    {fields.map((f, i) => (
+                      <td key={f.key} className={`py-3.5 px-4 whitespace-nowrap ${i === 0 ? 'font-black text-volt' : 'text-slate-300'}`}>{fmt(row[f.key])}{fmt(row[f.key]) !== '—' && ` ${f.unit || ''}`}</td>
+                    ))}
                     {currentRole === 'coach' && (
                       <td className="py-2 px-4">
                         <button onClick={() => setEditingRow(row)} aria-label={`Editar ${row.mesociclo}`} className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"><Edit2 className="w-3.5 h-3.5" /></button>
@@ -518,19 +488,19 @@ export default function AnthropometryView({ appState, onAddMeasurement, currentR
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                {Object.keys(metricsInfo).map(key => (
-                  <div key={key}>
-                    <label className="block text-slate-300 font-semibold mb-1 capitalize">
-                      {metricsInfo[key].label} (cm):
+                {fields.map(f => (
+                  <div key={f.key}>
+                    <label className="block text-slate-300 font-semibold mb-1" htmlFor={`m-${f.key}`}>
+                      {f.label}{f.unit ? ` (${f.unit})` : ''}:
                     </label>
                     <input
+                      id={`m-${f.key}`}
                       type="number"
-                      step="0.1"
-                      min="1"
-                      value={formData[key]}
-                      onChange={(e) => setFormData({ ...formData, [key]: e.target.value })}
+                      step="any"
+                      inputMode="decimal"
+                      value={formData[f.key] ?? ''}
+                      onChange={(e) => setFormData({ ...formData, [f.key]: e.target.value })}
                       className="w-full p-2.5 rounded-xl bg-obsidian-surface border border-slate-700 text-white font-mono focus:outline-none focus:border-volt"
-                      required
                     />
                   </div>
                 ))}
@@ -561,7 +531,7 @@ export default function AnthropometryView({ appState, onAddMeasurement, currentR
           initial={editingRow}
           fields={[
             { key: 'mesociclo', label: 'Nombre del control', required: true, full: true },
-            ...[['gemelos','Gemelos'],['muslos','Muslos'],['gluteos','Glúteos'],['abdomen','Abdomen'],['hombros','Hombros'],['biceps','Bíceps'],['pecho','Pecho']].map(([key, label]) => ({ key, label: `${label} (cm)`, type: 'number', min: 1, step: 0.1, required: true }))
+            ...fields.map(f => ({ key: f.key, label: `${f.label}${f.unit ? ` (${f.unit})` : ''}`, type: 'number', step: 'any' }))
           ]}
           onSave={(v) => onUpdateRecord('anthropometry', { ...editingRow, ...v }, 'Medidas actualizadas')}
           onDelete={() => onDeleteRecord('anthropometry', editingRow.id, 'Control eliminado')}

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { UserCircle2, Camera, KeyRound, Dumbbell, Video, Utensils, Ruler, MessageCircle, LogOut } from 'lucide-react';
+import { UserCircle2, Camera, KeyRound, Dumbbell, Video, Utensils, Ruler, MessageCircle, LogOut, SlidersHorizontal, ClipboardList } from 'lucide-react';
+import { getStudentPrefs, FONT_SCALES, HOME_CARDS, getStudentFields } from '../domain/custom';
 import Avatar from '../components/Avatar';
 import { openExternal } from '../platform/native';
 
@@ -13,6 +14,19 @@ export default function ProfileView({ appState, mode, user, onSaveProfile, uploa
   });
   const [photoPct, setPhotoPct] = useState(null);
   if (!s) return null;
+  const prefs = getStudentPrefs(s);
+  // Preferencias: se guardan al tocarlas (se aplican al instante en toda la app).
+  const setPref = (patch) => onSaveProfile(s.id, { prefs: { ...prefs, ...patch } }, 'Preferencia guardada');
+  const coachCards = Array.isArray(appState.coach?.homeCards) ? appState.coach.homeCards : HOME_CARDS.map(c => c.id);
+  const myCards = Array.isArray(prefs.homeCards) ? prefs.homeCards : coachCards;
+  const extraFields = getStudentFields(appState.coach).filter(f => f.showToStudent !== false);
+  const showValue = (f, v) => {
+    if (v === undefined || v === null || v === '') return '—';
+    if (f.type === 'checkbox') return v ? 'Sí' : 'No';
+    if (f.type === 'date') return String(v).split('-').reverse().join('/');
+    return String(v);
+  };
+  const seg = (active) => `flex-1 py-2 rounded-xl text-xs font-bold border ${active ? 'bg-volt text-ink border-volt' : 'border-slate-700 text-slate-300'}`;
   const coach = appState.coach;
   const sc = appState.scoped;
   const habits = appState.habitsDoc;
@@ -83,6 +97,64 @@ export default function ProfileView({ appState, mode, user, onSaveProfile, uploa
             )}
           </div>
         </form>
+      </section>
+
+      {extraFields.length > 0 && (
+        <section className="bg-slate-900/85 border border-slate-800 rounded-3xl p-5 space-y-3" data-testid="profile-extra-fields">
+          <h2 className="text-sm font-black text-white flex items-center gap-2"><ClipboardList className="w-4 h-4 text-volt" aria-hidden="true" />Mi ficha</h2>
+          <dl className="grid sm:grid-cols-2 gap-2">
+            {extraFields.map(f => (
+              <div key={f.key} className="p-3 rounded-2xl bg-slate-950 border border-slate-800">
+                <dt className="text-[10px] text-slate-400 uppercase tracking-wider font-bold">{f.label}</dt>
+                <dd className="text-sm text-white font-semibold mt-0.5">{showValue(f, s.custom?.[f.key])}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="text-[11px] text-slate-500">Estos datos los carga tu profe. Si algo está mal, avisale.</p>
+        </section>
+      )}
+
+      <section className="bg-slate-900/85 border border-slate-800 rounded-3xl p-5 space-y-4" data-testid="student-prefs">
+        <h2 className="text-sm font-black text-white flex items-center gap-2"><SlidersHorizontal className="w-4 h-4 text-volt" aria-hidden="true" />Cómo querés ver la app</h2>
+        <div className="grid sm:grid-cols-3 gap-4 text-xs text-slate-300 font-semibold">
+          <div>
+            <span className="block mb-1.5">Tema</span>
+            <div className="flex gap-1.5" role="radiogroup" aria-label="Tema">
+              {[['coach', 'Del profe'], ['dark', 'Oscuro'], ['light', 'Claro']].map(([id, label]) => (
+                <button key={id} type="button" role="radio" aria-checked={prefs.theme === id} onClick={() => setPref({ theme: id })} className={seg(prefs.theme === id)}>{label}</button>
+              ))}
+            </div>
+          </div>
+          <div>
+            <span className="block mb-1.5">Tamaño de letra</span>
+            <div className="flex gap-1.5" role="radiogroup" aria-label="Tamaño de letra">
+              {FONT_SCALES.map(f => (
+                <button key={f.id} type="button" role="radio" aria-checked={prefs.fontSize === f.id} aria-label={f.label} title={f.label}
+                  onClick={() => setPref({ fontSize: f.id })} className={seg(prefs.fontSize === f.id)} style={{ fontSize: `${f.scale * 0.75}rem` }}>A</button>
+              ))}
+            </div>
+          </div>
+          <div>
+            <span className="block mb-1.5">Unidad de peso</span>
+            <div className="flex gap-1.5" role="radiogroup" aria-label="Unidad de peso">
+              {[['kg', 'Kilos (kg)'], ['lb', 'Libras (lb)']].map(([id, label]) => (
+                <button key={id} type="button" role="radio" aria-checked={prefs.units === id} onClick={() => setPref({ units: id })} className={seg(prefs.units === id)}>{label}</button>
+              ))}
+            </div>
+          </div>
+        </div>
+        <div>
+          <span className="block mb-1.5 text-xs text-slate-300 font-semibold">Qué ver en mi inicio</span>
+          <div className="grid sm:grid-cols-2 gap-1.5">
+            {HOME_CARDS.filter(c => coachCards.includes(c.id)).map(c => (
+              <label key={c.id} className="flex items-center gap-2 p-2 rounded-xl border border-slate-800 text-xs text-slate-200">
+                <input type="checkbox" className="w-4 h-4 accent-emerald-500" checked={myCards.includes(c.id)}
+                  onChange={(e) => setPref({ homeCards: e.target.checked ? [...myCards, c.id] : myCards.filter(x => x !== c.id) })} />
+                {c.label}
+              </label>
+            ))}
+          </div>
+        </div>
       </section>
 
       <section className="bg-slate-900/85 border border-slate-800 rounded-3xl p-5 space-y-3">

@@ -308,7 +308,7 @@ export default function HabitsNutritionView({ appState, currentRole, onUpdateHab
                 className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white text-xs focus:outline-none focus:border-emerald-500" />
               <input ref={fileRef} type="file" accept="image/*" capture="environment" onChange={handleMealPhoto} className="hidden" aria-hidden="true" tabIndex={-1} />
               <button onClick={() => fileRef.current?.click()} disabled={uploading !== null}
-                className="px-3 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-black disabled:opacity-60 whitespace-nowrap">
+                className="px-3 py-2 rounded-xl bg-emerald-500 text-night text-xs font-black disabled:opacity-60 whitespace-nowrap">
                 {uploading !== null ? `Subiendo ${uploading}%` : '+ Subir foto'}
               </button>
             </div>

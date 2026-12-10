@@ -1,5 +1,6 @@
 // Racha, asistencia, récords, medallas y XP calculados a partir de los datos reales del alumno.
-import { todayISO, addDaysISO, weekStartISO } from '../utils/helpers';
+import { todayISO, addDaysISO, weekStartISO } from '../utils/helpers.js';
+import { DEFAULT_LIFTS, strengthTotal } from './custom.js';
 
 // Semanas consecutivas con al menos una sesión. La semana en curso cuenta si ya entrenó;
 // si todavía no entrenó esta semana, la racha sigue viva desde la semana anterior.
@@ -34,18 +35,21 @@ export const STRENGTH_EXERCISES = [
 ];
 
 // Mejor marca de cada ejercicio vs. la primera registrada.
-export function personalRecords(strengthLogs = []) {
+export function personalRecords(strengthLogs = [], lifts = DEFAULT_LIFTS) {
   if (!strengthLogs.length) return [];
-  const first = strengthLogs[0];
-  return STRENGTH_EXERCISES.map(({ key, label }) => {
+  const list = [...lifts.map(l => ({ key: l.key, label: l.label })), { key: 'totalKilos', label: 'Kilos Movidos Totales' }];
+  const valueOf = (l, key) => (key === 'totalKilos' ? strengthTotal(l, lifts) : (l[key] === '' || l[key] === null || l[key] === undefined ? NaN : Number(l[key])));
+  const firstWith = (key) => strengthLogs.find(l => Number.isFinite(valueOf(l, key)));
+  return list.map(({ key, label }) => {
+    const first = firstWith(key) || {};
     let best = null;
     strengthLogs.forEach(l => {
-      const v = Number(l[key]);
+      const v = valueOf(l, key);
       if (!Number.isFinite(v)) return;
       if (!best || v > best.weight) best = { weight: v, date: l.mes };
     });
     if (!best) return null;
-    const previous = Number(first[key]) || 0;
+    const previous = valueOf(first, key) || 0;
     return { exercise: label, weight: best.weight, previous, date: best.date, achieved: best.weight > previous };
   }).filter(Boolean);
 }
@@ -76,12 +80,12 @@ export function computeBadges({ strengthLogs = [], workoutLogs = [], submissions
 
 const LEVEL_TITLES = ['Atleta Inicial', 'Atleta en Progreso', 'Atleta Constante', 'Atleta Intermedio', 'Atleta Avanzado', 'Atleta de Élite'];
 
-export function computeProgress({ studentPlan, scoped, today = todayISO() }) {
+export function computeProgress({ studentPlan, scoped, today = todayISO(), lifts = DEFAULT_LIFTS }) {
   const workoutLogs = [...(scoped.workoutLogs || [])].sort((a, b) => a.date.localeCompare(b.date));
   const strengthLogs = scoped.strengthProgression || [];
   const streak = streakWeeks(workoutLogs, today);
   const attendance = attendancePct(workoutLogs, studentPlan?.sessionsPerWeek, today);
-  const prs = personalRecords(strengthLogs);
+  const prs = personalRecords(strengthLogs, lifts);
   const badges = computeBadges({
     strengthLogs, workoutLogs, submissions: scoped.techniqueSubmissions || [],
     anthropometry: scoped.anthropometry || [], streak, attendance

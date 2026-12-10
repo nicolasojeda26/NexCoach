@@ -9,7 +9,7 @@ export default function Navbar({
   const pendingPayments = appState.payments.filter(p => p.status === 'pending' || p.status === 'overdue');
   const streak = appState.progress?.streakWeeks || 0;
   const roleBtn = (active) => `flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl font-black text-[11px] sm:text-xs transition-all ${
-    active ? 'bg-gradient-to-r from-volt-neon to-emerald-400 text-slate-950 shadow-lg shadow-volt-glow/25' : 'text-slate-400 hover:text-slate-200'
+    active ? 'bg-gradient-to-r from-volt-neon to-emerald-400 text-ink shadow-lg shadow-volt-glow/25' : 'text-slate-400 hover:text-slate-200'
   }`;
 
   return (

@@ -83,8 +83,10 @@ export default function EditRecordModal({ title, fields, initial, onSave, onDele
                   placeholder={f.placeholder}
                   onChange={(e) => set(f.key, e.target.value)}
                   required={f.required}
+                  list={f.suggestions ? `sug-${f.key}` : undefined}
                 />
               )}
+              {f.suggestions && <datalist id={`sug-${f.key}`}>{f.suggestions.map(o => <option key={o} value={o} />)}</datalist>}
               {f.help && f.type !== 'checkbox' && <span className="block mt-1 text-[11px] font-normal text-slate-500">{f.help}</span>}
             </label>
           ))}

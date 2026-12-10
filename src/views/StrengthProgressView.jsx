@@ -16,8 +16,18 @@ import {
 } from 'lucide-react';
 import EditRecordModal from '../components/EditRecordModal';
 import { Edit2 } from 'lucide-react';
+import { getLifts, strengthTotal, getStudentPrefs, toUnit, unitLabel } from '../domain/custom';
 
 export default function StrengthProgressView({ appState, onAddStrengthLog, currentRole, onUpdateRecord, onDeleteRecord }) {
+  // Levantamientos que definió el profe y unidad que eligió el alumno (kg o lb).
+  const lifts = getLifts(appState.coach);
+  const units = currentRole === 'student' ? getStudentPrefs(appState.activeStudent).units : 'kg';
+  const U = unitLabel(units);
+  const show = (kg) => {
+    if (kg === undefined || kg === null || kg === '' || !Number.isFinite(Number(kg))) return '—';
+    return toUnit(Number(kg), units);
+  };
+  const totalOf = (log) => (log ? strengthTotal(log, lifts) : 0);
   const [editingLog, setEditingLog] = useState(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedExerciseFilter, setSelectedExerciseFilter] = useState('totalKilos');
@@ -37,65 +47,39 @@ export default function StrengthProgressView({ appState, onAddStrengthLog, curre
   const firstLog = strengthLogs[0];
   const latestLog = strengthLogs[strengthLogs.length - 1];
 
-  const totalGain = latestLog && firstLog ? latestLog.totalKilos - firstLog.totalKilos : 0;
-  const percentGain = firstLog?.totalKilos ? Math.round((totalGain / firstLog.totalKilos) * 100) : 0;
+  const totalGain = latestLog && firstLog ? Math.round((totalOf(latestLog) - totalOf(firstLog)) * 10) / 10 : 0;
+  const percentGain = totalOf(firstLog) ? Math.round((totalGain / totalOf(firstLog)) * 100) : 0;
 
   // Form state
   const [newMonthName, setNewMonthName] = useState(`Mes ${strengthLogs.length + 1}`);
-  const [formStrength, setFormStrength] = useState({
-    pressPlano: 44,
-    remoBarra: 40,
-    sentadillaProfunda: 70,
-    pesoMuerto: 55,
-    despegueHex: 45,
-    sentadillaMedia: 82
-  });
+  const [formStrength, setFormStrength] = useState(() => Object.fromEntries(lifts.map(l => [l.key, latestLog?.[l.key] ?? ''])));
 
   const handleFormSubmit = (e) => {
     e.preventDefault();
-    const total = Number(formStrength.pressPlano) +
-                  Number(formStrength.remoBarra) +
-                  Number(formStrength.sentadillaProfunda) +
-                  Number(formStrength.pesoMuerto) +
-                  Number(formStrength.despegueHex) +
-                  Number(formStrength.sentadillaMedia);
-
-    onAddStrengthLog({
-      mes: newMonthName,
-      pressPlano: Number(formStrength.pressPlano),
-      remoBarra: Number(formStrength.remoBarra),
-      sentadillaProfunda: Number(formStrength.sentadillaProfunda),
-      pesoMuerto: Number(formStrength.pesoMuerto),
-      despegueHex: Number(formStrength.despegueHex),
-      sentadillaMedia: Number(formStrength.sentadillaMedia),
-      totalKilos: total
-    });
+    const values = {};
+    lifts.forEach(l => { if (formStrength[l.key] !== '' && formStrength[l.key] !== undefined) values[l.key] = Number(formStrength[l.key]); });
+    onAddStrengthLog({ mes: newMonthName, ...values, totalKilos: strengthTotal(values, lifts) });
     setIsModalOpen(false);
   };
 
   const exerciseOptions = [
     { key: 'totalKilos', label: 'Total Acumulado', color: '#10f59b' },
-    { key: 'sentadillaProfunda', label: 'Sentadilla Profunda', color: '#00e5ff' },
-    { key: 'sentadillaMedia', label: 'Sentadilla Media', color: '#38bdf8' },
-    { key: 'pesoMuerto', label: 'Peso Muerto', color: '#a855f7' },
-    { key: 'pressPlano', label: 'Press Banco Plano', color: '#f43f5e' },
-    { key: 'remoBarra', label: 'Remo con Barra', color: '#f59e0b' },
-    { key: 'despegueHex', label: 'Despegue Hex.', color: '#14b8a6' }
+    ...lifts.map(l => ({ key: l.key, label: l.label, color: l.color }))
   ];
 
-  const exercises = [
-    { key: 'sentadillaProfunda', label: 'Sentadilla Profunda', start: firstLog?.sentadillaProfunda, current: latestLog?.sentadillaProfunda },
-    { key: 'sentadillaMedia', label: 'Sentadilla Media', start: firstLog?.sentadillaMedia, current: latestLog?.sentadillaMedia },
-    { key: 'pesoMuerto', label: 'Peso Muerto', start: firstLog?.pesoMuerto, current: latestLog?.pesoMuerto },
-    { key: 'pressPlano', label: 'Press Banco Plano', start: firstLog?.pressPlano, current: latestLog?.pressPlano },
-    { key: 'remoBarra', label: 'Remo con Barra', start: firstLog?.remoBarra, current: latestLog?.remoBarra },
-    { key: 'despegueHex', label: 'Despegue Hexagonal', start: firstLog?.despegueHex, current: latestLog?.despegueHex }
-  ];
+  // Primera y última marca que tienen dato para cada levantamiento.
+  const hasVal = (log, key) => log && log[key] !== '' && log[key] !== null && log[key] !== undefined && Number.isFinite(Number(log[key]));
+  const exercises = lifts.map(l => {
+    const rows = strengthLogs.filter(x => hasVal(x, l.key));
+    return { key: l.key, label: l.label, start: rows[0]?.[l.key], current: rows[rows.length - 1]?.[l.key], count: rows.length };
+  });
 
   // SVG Chart calculation
-  const values = strengthLogs.map(log => log[selectedExerciseFilter] || 0);
-  const minVal = Math.min(...values) * 0.92;
-  const maxVal = Math.max(...values) * 1.05;
+  const valueOf = (log, key) => (key === 'totalKilos' ? totalOf(log) : Number(log[key]));
+  const chartLogs = selectedExerciseFilter === 'totalKilos' ? strengthLogs : strengthLogs.filter(x => hasVal(x, selectedExerciseFilter));
+  const values = chartLogs.map(log => toUnit(valueOf(log, selectedExerciseFilter), units));
+  const minVal = (values.length ? Math.min(...values) : 0) * 0.92;
+  const maxVal = (values.length ? Math.max(...values) : 1) * 1.05;
   const range = maxVal - minVal || 1;
 
   const svgWidth = 600;
@@ -106,7 +90,7 @@ export default function StrengthProgressView({ appState, onAddStrengthLog, curre
   const points = values.map((val, idx) => {
     const x = paddingX + (idx / (values.length - 1 || 1)) * (svgWidth - paddingX * 2);
     const y = svgHeight - paddingY - ((val - minVal) / range) * (svgHeight - paddingY * 2);
-    return { x, y, val, mes: strengthLogs[idx].mes };
+    return { x, y, val, mes: chartLogs[idx].mes };
   });
 
   const createSmoothPath = (pts) => {
@@ -132,7 +116,7 @@ export default function StrengthProgressView({ appState, onAddStrengthLog, curre
     ? `${linePath} L ${points[points.length - 1].x} ${svgHeight - paddingY} L ${points[0].x} ${svgHeight - paddingY} Z`
     : '';
 
-  const activeColor = exerciseOptions.find(o => o.key === selectedExerciseFilter)?.color || '#10f59b';
+  const activeColor = selectedExerciseFilter === 'totalKilos' ? 'rgb(var(--c-brand))' : (exerciseOptions.find(o => o.key === selectedExerciseFilter)?.color || 'rgb(var(--c-brand))');
 
   return (
     <div className="space-y-6 animate-fadeIn pb-12">
@@ -186,39 +170,29 @@ export default function StrengthProgressView({ appState, onAddStrengthLog, curre
             </div>
             <div className="flex items-baseline gap-3 mt-3">
               <span className="text-4xl md:text-5xl font-black text-white font-mono tracking-tight">
-                {latestLog.totalKilos}
+                {show(totalOf(latestLog))}
               </span>
-              <span className="text-xl font-bold text-slate-400">kg</span>
+              <span className="text-xl font-bold text-slate-400">{U}</span>
               <div className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-volt/10 text-volt border border-volt/20 text-xs font-bold font-mono">
                 <ArrowUpRight className="w-4 h-4" />
-                <span>+{totalGain} kg (+{percentGain}%)</span>
+                <span>{totalGain >= 0 ? '+' : ''}{show(totalGain)} {U} ({percentGain >= 0 ? '+' : ''}{percentGain}%)</span>
               </div>
             </div>
             <p className="text-xs text-slate-400 mt-3 max-w-md">
-              Evolución desde <strong className="text-white">{firstLog.totalKilos} kg</strong> iniciales en {firstLog.mes} hasta {latestLog.mes} ({strengthLogs.length} registros).
+              Evolución desde <strong className="text-white">{show(totalOf(firstLog))} {U}</strong> iniciales en {firstLog.mes} hasta {latestLog.mes} ({strengthLogs.length} registros).
             </p>
           </div>
 
-          {/* Quick Progress Badges */}
+          {/* Las 3 primeras marcas actuales */}
           <div className="grid grid-cols-3 gap-3 pt-4 border-t border-slate-800/80">
-            <div className="p-3 rounded-xl bg-obsidian-surface border border-slate-800">
-              <span className="text-[10px] text-slate-400 block font-mono">SENTADILLA TOTAL</span>
-              <span className="text-lg font-black text-cyan-400 font-mono">
-                {latestLog.sentadillaProfunda + latestLog.sentadillaMedia} kg
-              </span>
-            </div>
-            <div className="p-3 rounded-xl bg-obsidian-surface border border-slate-800">
-              <span className="text-[10px] text-slate-400 block font-mono">EMPUJE + TRACCIÓN</span>
-              <span className="text-lg font-black text-volt font-mono">
-                {latestLog.pressPlano + latestLog.remoBarra} kg
-              </span>
-            </div>
-            <div className="p-3 rounded-xl bg-obsidian-surface border border-slate-800">
-              <span className="text-[10px] text-slate-400 block font-mono">PESO MUERTO & HEX</span>
-              <span className="text-lg font-black text-purple-400 font-mono">
-                {latestLog.pesoMuerto + latestLog.despegueHex} kg
-              </span>
-            </div>
+            {exercises.slice(0, 3).map((ex, i) => (
+              <div key={ex.key} className="p-3 rounded-xl bg-obsidian-surface border border-slate-800 min-w-0">
+                <span className="text-[10px] text-slate-400 block font-mono uppercase truncate">{ex.label}</span>
+                <span className={`text-lg font-black font-mono ${['text-cyan-400', 'text-volt', 'text-purple-400'][i]}`}>
+                  {show(ex.current)} {U}
+                </span>
+              </div>
+            ))}
           </div>
         </div>
 
@@ -237,7 +211,7 @@ export default function StrengthProgressView({ appState, onAddStrengthLog, curre
 
             <div className="grid grid-cols-2 gap-3 mt-4">
               <div>
-                <span className="text-slate-400 text-[10px] font-mono">CARGA LEVANTADA (KG):</span>
+                <span className="text-slate-400 text-[10px] font-mono">CARGA LEVANTADA ({U.toUpperCase()}):</span>
                 <input
                   type="number"
                   min="0"
@@ -265,7 +239,7 @@ export default function StrengthProgressView({ appState, onAddStrengthLog, curre
             <div className="mt-4 p-3 rounded-2xl bg-cyan-950/40 border border-cyan-500/30 flex items-center justify-between">
               <span className="text-xs text-slate-300 font-semibold">1RM ESTIMADO:</span>
               <span className="text-2xl font-black text-cyan-400 font-mono tracking-tight">
-                {estimated1RM} kg
+                {estimated1RM} {U}
               </span>
             </div>
           </div>
@@ -275,15 +249,15 @@ export default function StrengthProgressView({ appState, onAddStrengthLog, curre
             <span className="text-[10px] text-slate-500 font-bold block mb-1">ZONAS DE INTENSIDAD RECOMENDADAS:</span>
             <div className="flex justify-between text-slate-300">
               <span className="text-rose-400">90% (Fuerza Pura 3-4 reps):</span>
-              <strong className="text-white">{Math.round(estimated1RM * 0.9)} kg</strong>
+              <strong className="text-white">{Math.round(estimated1RM * 0.9)} {U}</strong>
             </div>
             <div className="flex justify-between text-slate-300">
               <span className="text-volt">80% (Hipertrofia 6-8 reps):</span>
-              <strong className="text-white">{Math.round(estimated1RM * 0.8)} kg</strong>
+              <strong className="text-white">{Math.round(estimated1RM * 0.8)} {U}</strong>
             </div>
             <div className="flex justify-between text-slate-300">
               <span className="text-cyan-400">70% (Volumen 10-12 reps):</span>
-              <strong className="text-white">{Math.round(estimated1RM * 0.7)} kg</strong>
+              <strong className="text-white">{Math.round(estimated1RM * 0.7)} {U}</strong>
             </div>
           </div>
         </div>
@@ -330,8 +304,8 @@ export default function StrengthProgressView({ appState, onAddStrengthLog, curre
             <svg viewBox={`0 0 ${svgWidth} ${svgHeight}`} className="w-full h-64 overflow-visible">
               <defs>
                 <linearGradient id="strengthAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor={activeColor} stopOpacity="0.3" />
-                  <stop offset="100%" stopColor="#04070e" stopOpacity="0" />
+                  <stop offset="0%" style={{ stopColor: activeColor, stopOpacity: 0.3 }} />
+                  <stop offset="100%" style={{ stopColor: 'rgb(var(--c-bg))', stopOpacity: 0 }} />
                 </linearGradient>
                 <filter id="strengthGlow" x="-20%" y="-20%" width="140%" height="140%">
                   <feGaussianBlur stdDeviation="3" result="blur" />
@@ -353,19 +327,19 @@ export default function StrengthProgressView({ appState, onAddStrengthLog, curre
                       y1={y}
                       x2={svgWidth - paddingX}
                       y2={y}
-                      stroke="#1e293b"
+                      style={{ stroke: 'rgb(var(--slate-800))' }}
                       strokeDasharray="4 4"
                       strokeWidth="1"
                     />
                     <text
                       x={paddingX - 10}
                       y={y + 4}
-                      fill="#64748b"
+                      style={{ fill: 'rgb(var(--slate-500))' }}
                       fontSize="10"
                       textAnchor="end"
                       fontFamily="monospace"
                     >
-                      {labelVal} kg
+                      {labelVal} {U}
                     </text>
                   </g>
                 );
@@ -378,7 +352,7 @@ export default function StrengthProgressView({ appState, onAddStrengthLog, curre
               <path
                 d={linePath}
                 fill="none"
-                stroke={activeColor}
+                style={{ stroke: activeColor }}
                 strokeWidth="3.5"
                 strokeLinecap="round"
                 filter="url(#strengthGlow)"
@@ -394,7 +368,7 @@ export default function StrengthProgressView({ appState, onAddStrengthLog, curre
                         cx={pt.x}
                         cy={pt.y}
                         r="12"
-                        fill={activeColor}
+                        style={{ fill: activeColor }}
                         fillOpacity="0.2"
                         className="animate-ping"
                       />
@@ -403,30 +377,29 @@ export default function StrengthProgressView({ appState, onAddStrengthLog, curre
                       cx={pt.x}
                       cy={pt.y}
                       r={isLatest ? 6 : 4.5}
-                      fill={activeColor}
-                      stroke="#04070e"
+                      style={{ fill: activeColor, stroke: 'rgb(var(--c-bg))' }}
                       strokeWidth="2.5"
                     />
                     <text
                       x={pt.x}
                       y={pt.y - 12}
-                      fill="#ffffff"
+                      style={{ fill: 'rgb(var(--c-white))' }}
                       fontSize="11"
                       fontWeight="bold"
                       textAnchor="middle"
                       fontFamily="monospace"
                     >
-                      {pt.val} kg
+                      {pt.val} {U}
                     </text>
                     <text
                       x={pt.x}
                       y={svgHeight - 10}
-                      fill="#94a3b8"
+                      style={{ fill: 'rgb(var(--slate-400))' }}
                       fontSize="10"
                       fontWeight="600"
                       textAnchor="middle"
                     >
-                      Mes {idx + 1}
+                      {String(pt.mes || `#${idx + 1}`).slice(0, 10)}
                     </text>
                   </g>
                 );
@@ -439,7 +412,7 @@ export default function StrengthProgressView({ appState, onAddStrengthLog, curre
       {/* Exercise Cards Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {exercises.map(ex => {
-          const diff = (ex.current - ex.start).toFixed(1);
+          const diff = Number.isFinite(Number(ex.current)) && Number.isFinite(Number(ex.start)) ? Math.round((toUnit(ex.current, units) - toUnit(ex.start, units)) * 10) / 10 : 0;
           return (
             <div
               key={ex.key}
@@ -454,26 +427,26 @@ export default function StrengthProgressView({ appState, onAddStrengthLog, curre
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-slate-300">{ex.label}</span>
                   <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate-800 text-slate-400">
-                    BÁSICO
+                    {ex.count} reg.
                   </span>
                 </div>
                 <div className="flex items-baseline gap-2 mt-2">
-                  <span className="text-2xl font-black text-white font-mono">{ex.current} kg</span>
+                  <span className="text-2xl font-black text-white font-mono">{show(ex.current)} {U}</span>
                   <span className="text-xs font-black text-volt flex items-center font-mono">
                     <ArrowUpRight className="w-3.5 h-3.5" />
-                    +{diff} kg
+                    {diff >= 0 ? '+' : ''}{diff} {U}
                   </span>
                 </div>
               </div>
 
               <div className="space-y-1.5 pt-3 border-t border-slate-800/80 text-[11px] font-mono">
                 <div className="flex justify-between text-slate-400">
-                  <span>Marca inicial (Mes 1):</span>
-                  <span className="text-slate-300 font-semibold">{ex.start} kg</span>
+                  <span>Marca inicial:</span>
+                  <span className="text-slate-300 font-semibold">{show(ex.start)} {U}</span>
                 </div>
                 <div className="flex justify-between text-slate-400">
-                  <span>Marca actual (Mes 6):</span>
-                  <span className="text-volt font-black">{ex.current} kg</span>
+                  <span>Marca actual:</span>
+                  <span className="text-volt font-black">{show(ex.current)} {U}</span>
                 </div>
               </div>
             </div>
@@ -486,7 +459,7 @@ export default function StrengthProgressView({ appState, onAddStrengthLog, curre
         <div className="p-4 sm:p-5 border-b border-slate-800/80 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Layers className="w-4 h-4 text-volt" />
-            <h3 className="text-sm font-black text-white">Historial de Kilos Movidos por Mes (1 a 12)</h3>
+            <h3 className="text-sm font-black text-white">Historial de marcas</h3>
           </div>
           <span className="text-xs font-mono text-slate-400">{strengthLogs.length} meses registrados</span>
         </div>
@@ -495,13 +468,8 @@ export default function StrengthProgressView({ appState, onAddStrengthLog, curre
             <thead className="bg-obsidian-surface border-b border-slate-800 text-slate-400 uppercase font-mono text-[11px]">
               <tr>
                 <th className="py-3.5 px-4">Mes</th>
-                <th className="py-3.5 px-4">Press Plano</th>
-                <th className="py-3.5 px-4">Remo Barra</th>
-                <th className="py-3.5 px-4">Sentadilla Prof.</th>
-                <th className="py-3.5 px-4">Peso Muerto</th>
-                <th className="py-3.5 px-4">Despegue Hex.</th>
-                <th className="py-3.5 px-4">Sentadilla Med.</th>
-                <th className="py-3.5 px-4 text-volt">Kilos Movidos</th>
+                {lifts.map(l => <th key={l.key} className="py-3.5 px-4 whitespace-nowrap">{l.label}</th>)}
+                <th className="py-3.5 px-4 text-volt whitespace-nowrap">Total</th>
                 {currentRole === 'coach' && <th className="py-3.5 px-4"><span className="sr-only">Editar</span></th>}
               </tr>
             </thead>
@@ -523,13 +491,10 @@ export default function StrengthProgressView({ appState, onAddStrengthLog, curre
                         </span>
                       )}
                     </td>
-                    <td className="py-3.5 px-4 text-slate-300">{log.pressPlano} kg</td>
-                    <td className="py-3.5 px-4 text-slate-300">{log.remoBarra} kg</td>
-                    <td className="py-3.5 px-4 text-slate-300">{log.sentadillaProfunda} kg</td>
-                    <td className="py-3.5 px-4 text-slate-300">{log.pesoMuerto} kg</td>
-                    <td className="py-3.5 px-4 text-slate-300">{log.despegueHex} kg</td>
-                    <td className="py-3.5 px-4 text-slate-300">{log.sentadillaMedia} kg</td>
-                    <td className="py-3.5 px-4 font-black text-volt text-sm">{log.totalKilos} kg</td>
+                    {lifts.map(l => (
+                      <td key={l.key} className="py-3.5 px-4 text-slate-300 whitespace-nowrap">{show(log[l.key])}{show(log[l.key]) !== '—' && ` ${U}`}</td>
+                    ))}
+                    <td className="py-3.5 px-4 font-black text-volt text-sm whitespace-nowrap">{show(totalOf(log))} {U}</td>
                     {currentRole === 'coach' && (
                       <td className="py-2 px-4">
                         <button onClick={() => setEditingLog(log)} aria-label={`Editar ${log.mes}`} className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"><Edit2 className="w-3.5 h-3.5" /></button>
@@ -581,19 +546,20 @@ export default function StrengthProgressView({ appState, onAddStrengthLog, curre
               </div>
 
               <div className="grid grid-cols-2 gap-3">
-                {Object.keys(formStrength).map(key => (
-                  <div key={key}>
-                    <label className="block text-slate-300 font-semibold mb-1 capitalize">
-                      {key.replace(/([A-Z])/g, ' $1')}:
+                {lifts.map(l => (
+                  <div key={l.key}>
+                    <label className="block text-slate-300 font-semibold mb-1" htmlFor={`s-${l.key}`}>
+                      {l.label} ({l.unit || 'kg'}):
                     </label>
                     <input
+                      id={`s-${l.key}`}
                       type="number"
-                      step="0.5"
+                      step="any"
                       min="0"
-                      value={formStrength[key]}
-                      onChange={(e) => setFormStrength({ ...formStrength, [key]: e.target.value })}
+                      inputMode="decimal"
+                      value={formStrength[l.key] ?? ''}
+                      onChange={(e) => setFormStrength({ ...formStrength, [l.key]: e.target.value })}
                       className="w-full p-2.5 rounded-xl bg-obsidian-surface border border-slate-700 text-white font-mono focus:outline-none focus:border-volt"
-                      required
                     />
                   </div>
                 ))}
@@ -624,11 +590,10 @@ export default function StrengthProgressView({ appState, onAddStrengthLog, curre
           initial={editingLog}
           fields={[
             { key: 'mes', label: 'Nombre del registro', required: true, full: true },
-            ...[['pressPlano','Press plano'],['remoBarra','Remo con barra'],['sentadillaProfunda','Sentadilla profunda'],['pesoMuerto','Peso muerto'],['despegueHex','Despegue hexagonal'],['sentadillaMedia','Sentadilla media']].map(([key, label]) => ({ key, label: `${label} (kg)`, type: 'number', min: 0, step: 0.5, required: true }))
+            ...lifts.map(l => ({ key: l.key, label: `${l.label} (${l.unit || 'kg'})`, type: 'number', min: 0, step: 'any' }))
           ]}
           onSave={(v) => {
-            const total = [['pressPlano','Press plano'],['remoBarra','Remo con barra'],['sentadillaProfunda','Sentadilla profunda'],['pesoMuerto','Peso muerto'],['despegueHex','Despegue hexagonal'],['sentadillaMedia','Sentadilla media']].reduce((acc, [k]) => acc + (Number(v[k]) || 0), 0);
-            return onUpdateRecord('strengthProgression', { ...editingLog, ...v, totalKilos: Math.round(total * 10) / 10 }, 'Registro actualizado');
+            return onUpdateRecord('strengthProgression', { ...editingLog, ...v, totalKilos: strengthTotal({ ...editingLog, ...v }, lifts) }, 'Registro actualizado');
           }}
           onDelete={() => onDeleteRecord('strengthProgression', editingLog.id, 'Registro eliminado')}
           deleteConfirm={`¿Eliminar el registro "${editingLog.mes}"?`}

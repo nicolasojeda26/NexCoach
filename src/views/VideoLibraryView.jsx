@@ -75,7 +75,7 @@ function VideoForm({ initial, categories, mode, uploadVideo, onSave, onDelete, o
         <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-slate-950 border border-slate-800" role="tablist" aria-label="Origen del video">
           {[['link', 'Link (YouTube…)', Link2], ['upload', 'Subir archivo', Upload]].map(([id, lbl, Icon]) => (
             <button key={id} type="button" role="tab" aria-selected={source === id} onClick={() => setSource(id)}
-              className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-black ${source === id ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'}`}>
+              className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-black ${source === id ? 'bg-emerald-500 text-night' : 'text-slate-400'}`}>
               <Icon className="w-3.5 h-3.5" aria-hidden="true" />{lbl}
             </button>
           ))}
@@ -214,7 +214,7 @@ export default function VideoLibraryView({ appState, setSelectedVideo, currentRo
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0 max-w-full no-scrollbar">
           {['all', ...categories].map(c => (
             <button key={c} onClick={() => setActiveCategory(c)} aria-pressed={activeCategory === c}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${activeCategory === c ? 'bg-volt text-obsidian font-black' : 'bg-obsidian-card text-slate-400 hover:text-white border border-slate-800'}`}>
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${activeCategory === c ? 'bg-volt text-ink font-black' : 'bg-obsidian-card text-slate-400 hover:text-white border border-slate-800'}`}>
               {c === 'all' ? 'Todos' : c}
             </button>
           ))}
@@ -238,7 +238,7 @@ export default function VideoLibraryView({ appState, setSelectedVideo, currentRo
           const thumb = videoThumb(video);
           return (
             <div key={video.id} className="bg-obsidian-card/90 border border-slate-800/80 rounded-3xl overflow-hidden flex flex-col hover:border-volt/50 transition-all group shadow-xl">
-              <button type="button" onClick={() => setSelectedVideo(video)} aria-label={`Ver video: ${video.name}`} className="relative aspect-video bg-black overflow-hidden">
+              <button type="button" onClick={() => setSelectedVideo(video)} aria-label={`Ver video: ${video.name}`} className="theme-dark relative aspect-video bg-black overflow-hidden">
                 {thumb ? (
                   <img src={thumb} alt="" loading="lazy" className="w-full h-full object-cover opacity-80 group-hover:opacity-100 transition-opacity"
                     onError={(e) => { e.currentTarget.src = FALLBACK; }} />
@@ -248,10 +248,10 @@ export default function VideoLibraryView({ appState, setSelectedVideo, currentRo
                   <img src={FALLBACK} alt="" loading="lazy" className="w-full h-full object-cover opacity-60" />
                 )}
                 <span className="absolute inset-0 flex items-center justify-center">
-                  <span className="w-12 h-12 rounded-2xl bg-volt text-obsidian flex items-center justify-center shadow-lg"><Play className="w-5 h-5 fill-obsidian ml-0.5" aria-hidden="true" /></span>
+                  <span className="w-12 h-12 rounded-2xl bg-volt text-ink flex items-center justify-center shadow-lg"><Play className="w-5 h-5 fill-ink ml-0.5" aria-hidden="true" /></span>
                 </span>
                 <span className="absolute bottom-2.5 left-2.5 px-2.5 py-0.5 rounded-lg bg-obsidian/90 text-[10px] text-volt font-mono font-bold border border-volt/20">{video.category}</span>
-                {video.source === 'upload' && <span className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-lg bg-emerald-500 text-slate-950 text-[10px] font-black">PROPIO</span>}
+                {video.source === 'upload' && <span className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-lg bg-emerald-500 text-night text-[10px] font-black">PROPIO</span>}
               </button>
               <div className="p-4 flex-1 flex flex-col justify-between gap-3">
                 <div>

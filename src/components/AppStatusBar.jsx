@@ -50,7 +50,7 @@ export default function AppStatusBar() {
           <span>Hay una versión nueva de NexCoach.</span>
           <button
             onClick={() => updateSW?.(true)}
-            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500 text-slate-950 font-black text-[10px]"
+            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500 text-night font-black text-[10px]"
           >
             <RefreshCw className="w-3 h-3" aria-hidden="true" />Actualizar
           </button>

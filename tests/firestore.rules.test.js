@@ -194,3 +194,26 @@ test('solo el profe gestiona planes y videoteca', async () => {
   await assertFails(setDoc(doc(as('alu-a'), 'coaches/coach-1/plans/plan-9'), { name: 'Gratis', price: 0 }));
   await assertFails(setDoc(doc(as('alu-a'), 'coaches/coach-1/videoLibrary/v9'), { name: 'x' }));
 });
+
+test('el alumno guarda sus preferencias (tema, letra, unidades) pero no los datos de la ficha que carga el profe', async () => {
+  const db = as('alu-a');
+  await assertSucceeds(updateDoc(doc(db, 'coaches/coach-1/students/std-a'), { prefs: { theme: 'light', fontSize: 'lg', units: 'lb' } }));
+  await assertFails(updateDoc(doc(db, 'coaches/coach-1/students/std-a'), { custom: { c_objetivo: 'otro' } }));
+  await assertFails(updateDoc(doc(db, 'coaches/coach-1/students/std-b'), { prefs: { theme: 'dark' } }));
+});
+
+test('biblioteca de ejercicios: la gestiona el profe, la leen los alumnos habilitados', async () => {
+  await assertSucceeds(setDoc(doc(as(COACH), 'coaches/coach-1/exercises/ex-1'), { name: 'Hip thrust', muscleGroup: 'Glúteos' }));
+  await assertFails(setDoc(doc(as('alu-a'), 'coaches/coach-1/exercises/ex-2'), { name: 'x' }));
+  await assertSucceeds(getDocs(collection(as('alu-a'), 'coaches/coach-1/exercises')));
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'coaches/coach-1/students/std-a'), { name: 'Ana', blocked: true });
+  });
+  await assertFails(getDocs(collection(as('alu-a'), 'coaches/coach-1/exercises')));
+});
+
+test('la marca y la personalización solo las cambia el profe', async () => {
+  await assertSucceeds(updateDoc(doc(as(COACH), 'coaches/coach-1'), { branding: { appName: 'Larroca Training', primary: '#fb923c' }, modules: { habits: { enabled: false } } }));
+  await assertSucceeds(getDoc(doc(as('alu-a'), 'coaches/coach-1')));
+  await assertFails(updateDoc(doc(as('alu-a'), 'coaches/coach-1'), { branding: { appName: 'Hackeado' } }));
+});
