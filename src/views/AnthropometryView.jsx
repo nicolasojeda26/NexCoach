@@ -12,8 +12,11 @@ import {
   Layers,
   ArrowRight
 } from 'lucide-react';
+import EditRecordModal from '../components/EditRecordModal';
+import { Edit2 } from 'lucide-react';
 
-export default function AnthropometryView({ appState, onAddMeasurement }) {
+export default function AnthropometryView({ appState, onAddMeasurement, currentRole, onUpdateRecord, onDeleteRecord }) {
+  const [editingRow, setEditingRow] = useState(null);
   const [selectedMetric, setSelectedMetric] = useState('gluteos');
   const [chartType, setChartType] = useState('area'); // 'area' | 'bar'
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -29,7 +32,8 @@ export default function AnthropometryView({ appState, onAddMeasurement }) {
     biceps: { label: 'Bíceps', color: '#14b8a6', gradient: 'from-teal-400 to-emerald-400', unit: 'cm' }
   };
 
-  const anthropometry = appState.anthropometry;
+  const anthropometry = appState.scoped.anthropometry;
+  const DATA_EMPTY = anthropometry.length === 0;
   const firstMeso = anthropometry[0];
   const lastMeso = anthropometry[anthropometry.length - 1];
 
@@ -125,16 +129,24 @@ export default function AnthropometryView({ appState, onAddMeasurement }) {
             </p>
           </div>
 
+          {currentRole === 'coach' && (
           <button
-            onClick={() => setIsModalOpen(true)}
+            onClick={() => { setNewMesoName(`Mesociclo ${anthropometry.length + 1}`); setIsModalOpen(true); }}
             className="btn-volt flex items-center justify-center gap-2 px-5 py-3 rounded-2xl text-xs font-black shadow-lg shadow-volt/20 hover:scale-[1.02] transition-all self-start md:self-auto"
           >
             <Plus className="w-4 h-4 stroke-[3]" />
             <span>NUEVO MESOCICLO</span>
           </button>
+          )}
         </div>
       </div>
 
+      {DATA_EMPTY ? (
+        <div className="p-6 rounded-3xl bg-obsidian-card/90 border border-dashed border-slate-700 text-center space-y-2">
+          <p className="text-sm font-bold text-white">Todavía no hay medidas registradas para {appState.activeStudent?.name || 'este alumno'}.</p>
+          <p className="text-xs text-slate-400">{currentRole === 'coach' ? 'Cargá el primer registro con el botón de arriba.' : 'Tu profe va a cargar tus registros.'}</p>
+        </div>
+      ) : (<>
       {/* KPI Delta Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
         {[
@@ -427,6 +439,7 @@ export default function AnthropometryView({ appState, onAddMeasurement }) {
                 <th className="py-3.5 px-4">Hombros</th>
                 <th className="py-3.5 px-4">Bíceps</th>
                 <th className="py-3.5 px-4">Pecho</th>
+                {currentRole === 'coach' && <th className="py-3.5 px-4"><span className="sr-only">Editar</span></th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/80 font-mono">
@@ -434,7 +447,7 @@ export default function AnthropometryView({ appState, onAddMeasurement }) {
                 const isLatest = idx === anthropometry.length - 1;
                 return (
                   <tr
-                    key={row.mesociclo}
+                    key={row.id || row.mesociclo}
                     className={`transition-colors ${
                       isLatest ? 'bg-volt/5 hover:bg-volt/10' : 'hover:bg-slate-800/40'
                     }`}
@@ -454,6 +467,11 @@ export default function AnthropometryView({ appState, onAddMeasurement }) {
                     <td className="py-3.5 px-4 text-slate-300">{row.hombros} cm</td>
                     <td className="py-3.5 px-4 text-slate-300">{row.biceps} cm</td>
                     <td className="py-3.5 px-4 text-slate-300">{row.pecho} cm</td>
+                    {currentRole === 'coach' && (
+                      <td className="py-2 px-4">
+                        <button onClick={() => setEditingRow(row)} aria-label={`Editar ${row.mesociclo}`} className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"><Edit2 className="w-3.5 h-3.5" /></button>
+                      </td>
+                    )}
                   </tr>
                 );
               })}
@@ -461,6 +479,8 @@ export default function AnthropometryView({ appState, onAddMeasurement }) {
           </table>
         </div>
       </div>
+
+      </>)}
 
       {/* Modal: Registrar Nuevo Mesociclo */}
       {isModalOpen && (
@@ -506,6 +526,7 @@ export default function AnthropometryView({ appState, onAddMeasurement }) {
                     <input
                       type="number"
                       step="0.1"
+                      min="1"
                       value={formData[key]}
                       onChange={(e) => setFormData({ ...formData, [key]: e.target.value })}
                       className="w-full p-2.5 rounded-xl bg-obsidian-surface border border-slate-700 text-white font-mono focus:outline-none focus:border-volt"
@@ -533,6 +554,20 @@ export default function AnthropometryView({ appState, onAddMeasurement }) {
             </div>
           </form>
         </div>
+      )}
+      {editingRow && (
+        <EditRecordModal
+          title={`Editar ${editingRow.mesociclo}`}
+          initial={editingRow}
+          fields={[
+            { key: 'mesociclo', label: 'Nombre del control', required: true, full: true },
+            ...[['gemelos','Gemelos'],['muslos','Muslos'],['gluteos','Glúteos'],['abdomen','Abdomen'],['hombros','Hombros'],['biceps','Bíceps'],['pecho','Pecho']].map(([key, label]) => ({ key, label: `${label} (cm)`, type: 'number', min: 1, step: 0.1, required: true }))
+          ]}
+          onSave={(v) => onUpdateRecord('anthropometry', { ...editingRow, ...v }, 'Medidas actualizadas')}
+          onDelete={() => onDeleteRecord('anthropometry', editingRow.id, 'Control eliminado')}
+          deleteConfirm={`¿Eliminar el control "${editingRow.mesociclo}"?`}
+          onClose={() => setEditingRow(null)}
+        />
       )}
     </div>
   );

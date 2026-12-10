@@ -18,17 +18,27 @@ import {
   ArrowRight,
   ShieldCheck,
   TrendingUp,
-  Sparkles
+  Sparkles,
+  X
 } from 'lucide-react';
+import { todayISO, addDaysISO, formatDate } from '../utils/helpers';
+import Avatar from '../components/Avatar';
+import { useEscape } from '../hooks/useEscape';
 
-export default function StudentsView({ appState, onAddStudent }) {
-  const [selectedStudentId, setSelectedStudentId] = useState(appState.students[0].id);
+export default function StudentsView({ appState, onAddStudent, onUpdateStudent, onAddWeight, onDeleteRecord, onUpdateRecord, activeStudentId, onSelectStudent, createInvite, mode, notify }) {
+  // La ficha abierta es la del alumno activo (se comparte con el selector de arriba).
+  const selectedStudentId = activeStudentId;
+  const setSelectedStudentId = onSelectStudent;
+  const [editingId, setEditingId] = useState(null); // null = alta nueva
+  const [showInactive, setShowInactive] = useState(false);
+  const [weightInput, setWeightInput] = useState('');
+  const [inviteBusy, setInviteBusy] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'paid' | 'pending' | 'overdue'
   const [isModalOpen, setIsModalOpen] = useState(false);
 
   // New Student Form State
-  const [formData, setFormData] = useState({
+  const emptyForm = {
     name: '',
     email: '',
     phone: '',
@@ -37,18 +47,76 @@ export default function StudentsView({ appState, onAddStudent }) {
     height: 165,
     currentWeight: 60,
     targetWeight: 63,
-    planId: 'plan-2',
+    planId: appState.plans[0]?.id || 'plan-1',
     notes: ''
-  });
+  };
+  const [formData, setFormData] = useState(emptyForm);
+  const openNewStudentModal = () => {
+    setEditingId(null);
+    setFormData(emptyForm);
+    setIsModalOpen(true);
+  };
+  const openEditModal = (st) => {
+    setEditingId(st.id);
+    setFormData({
+      name: st.name, email: st.email || '', phone: st.phone || '', age: st.age, gender: st.gender,
+      height: st.height, currentWeight: st.currentWeight, targetWeight: st.targetWeight, planId: st.planId, notes: st.notes || ''
+    });
+    setIsModalOpen(true);
+  };
+  useEscape(isModalOpen, () => setIsModalOpen(false));
 
   const selectedStudent = appState.students.find(s => s.id === selectedStudentId) || appState.students[0];
+  const weightHistory = (appState.weightHistory || []).filter(w => w.studentId === selectedStudent?.id);
+  const inactiveCount = appState.students.filter(s => s.status === 'inactive').length;
+  const studentLogs = (appState.workoutLogs || []).filter(l => l.studentId === selectedStudent?.id && l.date >= addDaysISO(todayISO(), -27));
+  const recentSessions = studentLogs.length;
+  const avgRpe = studentLogs.length ? (studentLogs.reduce((acc, l) => acc + (Number(l.rpe) || 0), 0) / studentLogs.length).toFixed(1) : '—';
 
   const filteredStudents = appState.students.filter(s => {
-    const matchesSearch = s.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                          s.email.toLowerCase().includes(searchTerm.toLowerCase());
+    const term = searchTerm.toLowerCase();
+    const matchesSearch = s.name.toLowerCase().includes(term) || (s.email || '').toLowerCase().includes(term);
     const matchesStatus = statusFilter === 'all' || s.paymentStatus === statusFilter;
-    return matchesSearch && matchesStatus;
+    const matchesActive = showInactive || s.status !== 'inactive';
+    return matchesSearch && matchesStatus && matchesActive;
   });
+
+  const handleToggleActive = (st) => {
+    const deactivate = st.status !== 'inactive';
+    if (deactivate && !window.confirm(`¿Dar de baja a ${st.name}? Deja de generar cuotas, pero se conserva su historial.`)) return;
+    onUpdateStudent({ ...st, status: deactivate ? 'inactive' : 'active' });
+  };
+
+  const handleAddWeight = (e) => {
+    e.preventDefault();
+    const w = Number(weightInput);
+    if (!selectedStudent || !(w > 20 && w < 300)) return;
+    const h = selectedStudent.height / 100;
+    const imc = Number((w / (h * h)).toFixed(1));
+    const d = new Date();
+    const label = `${['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'][d.getMonth()]} ${d.getFullYear()}`;
+    onAddWeight({ studentId: selectedStudent.id, date: label, isoDate: todayISO(), weight: w, imc });
+    onUpdateStudent({ ...selectedStudent, currentWeight: w, currentIMC: imc });
+    setWeightInput('');
+  };
+
+  const handleInvite = async () => {
+    if (!selectedStudent) return;
+    setInviteBusy(true);
+    try {
+      const code = selectedStudent.inviteCode || await createInvite(selectedStudent);
+      const link = `${window.location.origin}/?invite=${code}`;
+      const msg = encodeURIComponent(
+        `Hola ${selectedStudent.name}! 👋 Te invito a la app de entrenamiento.\n\n` +
+        `Entrá a ${link} y creá tu cuenta con este código: *${code}*\n\nAhí vas a ver tu rutina, tu cuota y tu progreso. 💪`
+      );
+      window.open(`https://wa.me/${(selectedStudent.phone || '').replace(/[^0-9]/g, '')}?text=${msg}`, '_blank', 'noopener');
+    } catch (err) {
+      notify?.(err.message, 'error');
+    } finally {
+      setInviteBusy(false);
+    }
+  };
 
   const calculateIMC = (weight, heightCm) => {
     const h = heightCm / 100;
@@ -60,11 +128,33 @@ export default function StudentsView({ appState, onAddStudent }) {
     const imc = Number(calculateIMC(formData.currentWeight, formData.height));
     const targetImc = Number(calculateIMC(formData.targetWeight, formData.height));
 
+    if (editingId) {
+      const current = appState.students.find(s => s.id === editingId);
+      onUpdateStudent({
+        ...current,
+        name: formData.name.trim(),
+        email: formData.email.trim(),
+        phone: formData.phone.trim(),
+        age: Number(formData.age),
+        gender: formData.gender,
+        height: Number(formData.height),
+        currentWeight: Number(formData.currentWeight),
+        targetWeight: Number(formData.targetWeight),
+        currentIMC: imc,
+        targetIMC: targetImc,
+        planId: formData.planId,
+        notes: formData.notes
+      });
+      setIsModalOpen(false);
+      return;
+    }
+
+    const today = todayISO();
     const newStudent = {
       id: `std-${Date.now()}`,
-      name: formData.name,
-      email: formData.email,
-      phone: formData.phone || '+5491100000000',
+      name: formData.name.trim(),
+      email: formData.email.trim(),
+      phone: formData.phone.trim(),
       age: Number(formData.age),
       gender: formData.gender,
       height: Number(formData.height),
@@ -72,23 +162,18 @@ export default function StudentsView({ appState, onAddStudent }) {
       targetWeight: Number(formData.targetWeight),
       currentIMC: imc,
       targetIMC: targetImc,
-      avatar: formData.gender === 'Femenino'
-        ? "https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=150"
-        : "https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?w=150",
+      avatar: null,
       planId: formData.planId,
       status: "active",
-      startDate: new Date().toISOString().split('T')[0],
+      startDate: today,
       notes: formData.notes || "Objetivo de acondicionamiento físico.",
-      avgFatigue: 7.0,
-      weeklyHours: 5.0,
-      monthlyHours: 20,
-      paymentStatus: "paid",
-      lastPaymentDate: new Date().toISOString().split('T')[0],
-      nextDueDate: "2026-11-05"
+      // Alumno nuevo: queda con su primera cuota pendiente (se genera automáticamente)
+      paymentStatus: "pending",
+      lastPaymentDate: null,
+      nextDueDate: addDaysISO(today, 7)
     };
 
     onAddStudent(newStudent);
-    setSelectedStudentId(newStudent.id);
     setIsModalOpen(false);
   };
 
@@ -112,7 +197,7 @@ export default function StudentsView({ appState, onAddStudent }) {
           </div>
 
           <button
-            onClick={() => setIsModalOpen(true)}
+            onClick={openNewStudentModal}
             className="btn-volt flex items-center justify-center gap-2 px-5 py-3 rounded-2xl text-xs font-black shadow-lg shadow-volt/20 hover:scale-[1.02] transition-all self-start md:self-auto"
           >
             <UserPlus className="w-4 h-4 stroke-[3]" />
@@ -167,10 +252,12 @@ export default function StudentsView({ appState, onAddStudent }) {
               const plan = appState.plans.find(p => p.id === student.planId);
 
               return (
-                <div
+                <button
+                  type="button"
                   key={student.id}
                   onClick={() => setSelectedStudentId(student.id)}
-                  className={`p-3.5 rounded-2xl border cursor-pointer transition-all flex items-center justify-between ${
+                  aria-pressed={isSelected}
+                  className={`w-full text-left p-3.5 rounded-2xl border cursor-pointer transition-all flex items-center justify-between ${student.status === 'inactive' ? 'opacity-50 ' : ''}${
                     isSelected
                       ? 'bg-obsidian-surface border-volt/60 shadow-lg shadow-volt/10 scale-[1.01]'
                       : 'bg-obsidian-card/80 border-slate-800/80 hover:border-slate-700'
@@ -178,13 +265,7 @@ export default function StudentsView({ appState, onAddStudent }) {
                 >
                   <div className="flex items-center gap-3">
                     <div className="relative">
-                      <img
-                        src={student.avatar}
-                        alt={student.name}
-                        className={`w-11 h-11 rounded-2xl object-cover ring-2 ${
-                          isSelected ? 'ring-volt' : 'ring-slate-700'
-                        }`}
-                      />
+                      <Avatar student={student} className={`w-11 h-11 rounded-2xl ring-2 ${isSelected ? 'ring-volt' : 'ring-slate-700'}`} />
                       <span className={`absolute -bottom-1 -right-1 w-3.5 h-3.5 rounded-full border-2 border-obsidian ${
                         student.paymentStatus === 'paid' ? 'bg-volt' : student.paymentStatus === 'pending' ? 'bg-amber-400' : 'bg-rose-500'
                       }`} />
@@ -220,10 +301,21 @@ export default function StudentsView({ appState, onAddStudent }) {
                       {plan?.name.split(' ')[0] || 'Plan'}
                     </span>
                   </div>
-                </div>
+                </button>
               );
             })}
+            {filteredStudents.length === 0 && (
+              <p className="p-4 text-xs text-slate-400 text-center border border-dashed border-slate-800 rounded-2xl">
+                {appState.students.length ? 'Ningún alumno coincide con la búsqueda.' : 'Todavía no hay alumnos. Creá el primero con "Nuevo alumno".'}
+              </p>
+            )}
           </div>
+          {inactiveCount > 0 && (
+            <label className="flex items-center gap-2 text-[11px] text-slate-400 px-1">
+              <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} className="accent-emerald-500" />
+              Mostrar dados de baja ({inactiveCount})
+            </label>
+          )}
         </div>
 
         {/* Right Column: Detailed Student Profile Card */}
@@ -234,23 +326,22 @@ export default function StudentsView({ appState, onAddStudent }) {
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-800/80">
                 <div className="flex items-center gap-4">
                   <div className="relative">
-                    <img
-                      src={selectedStudent.avatar}
-                      alt={selectedStudent.name}
-                      className="w-16 h-16 rounded-2xl object-cover ring-2 ring-volt/60 shadow-lg shadow-volt/10"
-                    />
+                    <Avatar student={selectedStudent} className="w-16 h-16 rounded-2xl ring-2 ring-volt/60 shadow-lg shadow-volt/10" textClass="text-lg" />
                     <div className="absolute -bottom-1.5 -right-1.5 p-1 rounded-full bg-obsidian border border-slate-700">
                       <ShieldCheck className="w-3.5 h-3.5 text-volt" />
                     </div>
                   </div>
                   <div>
-                    <h2 className="text-xl font-black text-white">{selectedStudent.name}</h2>
+                    <h2 className="text-xl font-black text-white flex items-center gap-2">
+                      {selectedStudent.name}
+                      {selectedStudent.status === 'inactive' && <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-400">De baja</span>}
+                    </h2>
                     <p className="text-xs text-slate-400 font-mono mt-0.5">
-                      {selectedStudent.gender} • {selectedStudent.age} años • Ingreso: {selectedStudent.startDate}
+                      {selectedStudent.gender} • {selectedStudent.age} años • Ingreso: {formatDate(selectedStudent.startDate)}
                     </p>
                     <div className="flex items-center gap-2 mt-2">
                       <a
-                        href={`https://wa.me/${selectedStudent.phone.replace(/[^0-9]/g, '')}?text=Hola%20${encodeURIComponent(selectedStudent.name)},%20te%20escribo%20del%20equipo%20de%20NexCoach%20para%20tu%20plan%20de%20entrenamiento!`}
+                        href={`https://wa.me/${(selectedStudent.phone || '').replace(/[^0-9]/g, '')}?text=${encodeURIComponent(`Hola ${selectedStudent.name}, te escribo del equipo de NexCoach para tu plan de entrenamiento!`)}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-volt/10 hover:bg-volt/20 text-volt text-xs font-mono font-bold border border-volt/30 transition-all hover:scale-[1.02]"
@@ -258,13 +349,13 @@ export default function StudentsView({ appState, onAddStudent }) {
                         <MessageCircle className="w-3.5 h-3.5" />
                         <span>WhatsApp Directo</span>
                       </a>
-                      <a
+                      {selectedStudent.email && <a
                         href={`mailto:${selectedStudent.email}`}
                         className="p-1.5 rounded-xl bg-obsidian-surface hover:bg-slate-800 text-slate-300 text-xs border border-slate-800 transition-colors"
                         title="Enviar correo"
                       >
                         <Mail className="w-3.5 h-3.5" />
-                      </a>
+                      </a>}
                     </div>
                   </div>
                 </div>
@@ -275,7 +366,7 @@ export default function StudentsView({ appState, onAddStudent }) {
                     {appState.plans.find(p => p.id === selectedStudent.planId)?.name || 'Plan Personalizado'}
                   </span>
                   <span className="text-sm font-black text-volt font-mono block mt-1">
-                    ${appState.plans.find(p => p.id === selectedStudent.planId)?.price.toLocaleString('es-AR')} / mes
+                    ${(appState.plans.find(p => p.id === selectedStudent.planId)?.price || 0).toLocaleString('es-AR')} / mes
                   </span>
                 </div>
               </div>
@@ -301,9 +392,9 @@ export default function StudentsView({ appState, onAddStudent }) {
                 </div>
 
                 <div className="p-4 rounded-2xl bg-obsidian-surface border border-slate-800">
-                  <span className="text-slate-400 text-[11px] font-mono block">RPE / FATIGA</span>
-                  <span className="text-2xl font-black text-rose-400 font-mono mt-1 block">{selectedStudent.avgFatigue} / 10</span>
-                  <span className="text-[10px] text-slate-500 font-mono">{selectedStudent.weeklyHours} hs / semana</span>
+                  <span className="text-slate-400 text-[11px] font-mono block">ÚLTIMAS 4 SEMANAS</span>
+                  <span className="text-2xl font-black text-rose-400 font-mono mt-1 block">{recentSessions} ses.</span>
+                  <span className="text-[10px] text-slate-500 font-mono">RPE medio {avgRpe}</span>
                 </div>
               </div>
 
@@ -317,27 +408,83 @@ export default function StudentsView({ appState, onAddStudent }) {
                 </p>
               </div>
 
-              {/* Weight Evolution for Agostina Baju */}
-              {selectedStudent.id === 'std-1' && (
-                <div className="space-y-3 pt-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
-                      <TrendingUp className="w-3.5 h-3.5 text-volt" />
-                      <span>Evolución Ponderal (Plan 2026 Agostina):</span>
-                    </span>
-                    <span className="text-[10px] font-mono text-volt">6 Controles</span>
-                  </div>
+              {/* Lo que cargó el alumno + estado de acceso */}
+              {(selectedStudent.personalNotes || selectedStudent.emergencyContact || selectedStudent.access?.blocked) && (
+                <div className="grid sm:grid-cols-2 gap-3">
+                  {selectedStudent.access?.blocked && (
+                    <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-200 sm:col-span-2">
+                      <strong>Acceso bloqueado</strong> ({selectedStudent.access.reason === 'unpaid' ? 'cuota impaga' : selectedStudent.access.reason === 'disabled' ? 'cuenta desactivada' : 'manual'}).
+                      Se gestiona en "Usuarios y accesos".
+                    </div>
+                  )}
+                  {selectedStudent.personalNotes && (
+                    <div className="p-3 rounded-2xl bg-obsidian-surface border border-slate-800 text-xs">
+                      <span className="text-[10px] font-mono font-bold text-amber-300 block">NOTAS DEL ALUMNO</span>
+                      <p className="text-slate-300 mt-1">{selectedStudent.personalNotes}</p>
+                    </div>
+                  )}
+                  {selectedStudent.emergencyContact && (
+                    <div className="p-3 rounded-2xl bg-obsidian-surface border border-slate-800 text-xs">
+                      <span className="text-[10px] font-mono font-bold text-rose-300 block">CONTACTO DE EMERGENCIA</span>
+                      <p className="text-slate-300 mt-1">{selectedStudent.emergencyContact}</p>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Acciones de la ficha */}
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={() => openEditModal(selectedStudent)}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-obsidian-surface border border-slate-700 hover:border-volt/50 text-xs font-bold text-slate-200">
+                  <Edit2 className="w-3.5 h-3.5" aria-hidden="true" /> Editar datos
+                </button>
+                <button type="button" onClick={handleInvite} disabled={inviteBusy || mode !== 'cloud'}
+                  title={mode !== 'cloud' ? 'Disponible con la app conectada a la nube' : undefined}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-volt/10 border border-volt/30 text-volt text-xs font-bold disabled:opacity-40 disabled:cursor-not-allowed">
+                  <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                  {selectedStudent.inviteCode ? `Reenviar invitación (${selectedStudent.inviteCode})` : 'Invitar a la app por WhatsApp'}
+                </button>
+                <button type="button" onClick={() => handleToggleActive(selectedStudent)}
+                  className="px-3 py-2 rounded-xl text-xs font-bold text-slate-400 hover:text-rose-400 border border-slate-800">
+                  {selectedStudent.status === 'inactive' ? 'Reactivar alumno' : 'Dar de baja'}
+                </button>
+              </div>
+              {mode !== 'cloud' && (
+                <p className="text-[11px] text-slate-500 -mt-3">La invitación para que el alumno use la app con su cuenta funciona con la app conectada a la nube.</p>
+              )}
+
+              {/* Evolución de peso del alumno */}
+              <div className="space-y-3 pt-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
+                    <TrendingUp className="w-3.5 h-3.5 text-volt" aria-hidden="true" />
+                    <span>Evolución de peso</span>
+                    <span className="text-[10px] font-mono text-volt">({weightHistory.length} controles)</span>
+                  </span>
+                  <form onSubmit={handleAddWeight} className="flex items-center gap-1.5">
+                    <label className="sr-only" htmlFor="peso-hoy">Peso de hoy en kg</label>
+                    <input id="peso-hoy" type="number" step="0.1" min="20" max="300" inputMode="decimal" value={weightInput}
+                      onChange={(e) => setWeightInput(e.target.value)} placeholder="Peso hoy (kg)"
+                      className="w-32 px-2.5 py-1.5 rounded-xl bg-obsidian-surface border border-slate-700 text-white text-xs font-mono focus:outline-none focus:border-volt" />
+                    <button type="submit" className="px-3 py-1.5 rounded-xl bg-volt text-obsidian text-xs font-black">Registrar</button>
+                  </form>
+                </div>
+                {weightHistory.length ? (
                   <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 text-center text-xs">
-                    {appState.weightHistory.map(w => (
-                      <div key={w.date} className="p-3 rounded-2xl bg-obsidian-surface border border-slate-800 font-mono">
+                    {weightHistory.slice(-12).map(w => (
+                      <div key={w.id} className="relative p-3 rounded-2xl bg-obsidian-surface border border-slate-800 font-mono group">
+                        <button type="button" onClick={() => window.confirm(`¿Borrar el pesaje de ${w.date} (${w.weight} kg)?`) && onDeleteRecord('weightHistory', w.id, 'Pesaje eliminado')}
+                          aria-label={`Borrar pesaje ${w.date}`} className="absolute top-1 right-1 p-1 rounded-md text-slate-500 hover:text-rose-400"><X className="w-3 h-3" /></button>
                         <span className="text-[10px] text-slate-400 block">{w.date}</span>
                         <strong className="text-sm font-black text-white mt-1 block">{w.weight} kg</strong>
                         <span className="text-[10px] text-volt block mt-0.5">IMC {w.imc}</span>
                       </div>
                     ))}
                   </div>
-                </div>
-              )}
+                ) : (
+                  <p className="text-xs text-slate-500">Todavía no hay pesajes registrados.</p>
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -355,7 +502,7 @@ export default function StudentsView({ appState, onAddStudent }) {
                 <div className="p-2 rounded-xl bg-volt/10 text-volt">
                   <UserPlus className="w-5 h-5" />
                 </div>
-                <h3 className="text-base font-black text-white">Añadir Nuevo Atleta</h3>
+                <h3 className="text-base font-black text-white">{editingId ? 'Editar alumno' : 'Añadir nuevo alumno'}</h3>
               </div>
               <button
                 type="button"
@@ -386,10 +533,24 @@ export default function StudentsView({ appState, onAddStudent }) {
                     value={formData.phone}
                     onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
                     placeholder="+54911..."
+                    inputMode="tel"
+                    pattern="\+?[\d\s\-]{8,}"
+                    title="Ingresá el número con código de área, ej: +5491155443322"
                     className="w-full p-2.5 rounded-xl bg-obsidian-surface border border-slate-700 text-white focus:outline-none focus:border-volt"
                     required
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-slate-300 font-bold mb-1">Email (opcional):</label>
+                <input
+                  type="email"
+                  value={formData.email}
+                  onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                  placeholder="alumno@email.com"
+                  className="w-full p-2.5 rounded-xl bg-obsidian-surface border border-slate-700 text-white focus:outline-none focus:border-volt"
+                />
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -399,6 +560,7 @@ export default function StudentsView({ appState, onAddStudent }) {
                     type="number"
                     value={formData.age}
                     onChange={(e) => setFormData({ ...formData, age: e.target.value })}
+                    min="10" max="100"
                     className="w-full p-2.5 rounded-xl bg-obsidian-surface border border-slate-700 text-white font-mono"
                     required
                   />
@@ -420,6 +582,7 @@ export default function StudentsView({ appState, onAddStudent }) {
                     type="number"
                     value={formData.height}
                     onChange={(e) => setFormData({ ...formData, height: e.target.value })}
+                    min="100" max="230"
                     className="w-full p-2.5 rounded-xl bg-obsidian-surface border border-slate-700 text-white font-mono"
                     required
                   />
@@ -430,9 +593,27 @@ export default function StudentsView({ appState, onAddStudent }) {
                     type="number"
                     value={formData.currentWeight}
                     onChange={(e) => setFormData({ ...formData, currentWeight: e.target.value })}
+                    min="25" max="250" step="0.1"
                     className="w-full p-2.5 rounded-xl bg-obsidian-surface border border-slate-700 text-white font-mono"
                     required
                   />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Peso objetivo (kg):</label>
+                  <input
+                    type="number"
+                    value={formData.targetWeight}
+                    onChange={(e) => setFormData({ ...formData, targetWeight: e.target.value })}
+                    min="25" max="250" step="0.1"
+                    className="w-full p-2.5 rounded-xl bg-obsidian-surface border border-slate-700 text-white font-mono"
+                    required
+                  />
+                </div>
+                <div className="flex items-end text-[11px] text-slate-400 pb-2">
+                  IMC estimado: {formData.height > 0 ? calculateIMC(formData.currentWeight, formData.height) : '—'}
                 </div>
               </div>
 
@@ -473,7 +654,7 @@ export default function StudentsView({ appState, onAddStudent }) {
                 type="submit"
                 className="btn-volt px-5 py-2.5 rounded-xl text-xs font-black shadow-lg shadow-volt/20 hover:scale-[1.02] transition-transform"
               >
-                Crear Alumno
+                {editingId ? 'Guardar cambios' : 'Crear Alumno'}
               </button>
             </div>
           </form>

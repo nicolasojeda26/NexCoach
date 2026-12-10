@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import Navbar from './components/Navbar';
 import Sidebar from './components/Sidebar';
 import BottomNav from './components/BottomNav';
@@ -7,6 +7,11 @@ import RestTimer from './components/RestTimer';
 import ReportModal from './components/ReportModal';
 import PRBadgesModal from './components/PRBadgesModal';
 import PWAInstallBanner from './components/PWAInstallBanner';
+import AuthScreen from './components/AuthScreen';
+import Toast from './components/Toast';
+import AppStatusBar from './components/AppStatusBar';
+import { setRootBackHandler } from './platform/backStack';
+import { keepScreenOn } from './platform/native';
 
 import DashboardView from './views/DashboardView';
 import StudentsView from './views/StudentsView';
@@ -19,306 +24,442 @@ import PaymentsView from './views/PaymentsView';
 import TechniqueFeedbackView from './views/TechniqueFeedbackView';
 import RoutineTemplatesView from './views/RoutineTemplatesView';
 import HabitsNutritionView from './views/HabitsNutritionView';
+import SettingsView from './views/SettingsView';
+import UsersView from './views/UsersView';
+import ProfileView from './views/ProfileView';
+import LockScreen from './components/LockScreen';
+import { computeAccess, TABS_ALLOWED_WHEN_BLOCKED } from './domain/access';
 
-import { loadAppState, saveAppState, resetAppState } from './data/storage';
+import { useAppData } from './hooks/useAppData';
+import { scopeToStudent, emptyHabits, cloneDays, newId } from './domain/model';
+import { missingMonthlyCharges, monthlyPaymentId } from './domain/payments';
+import { computeProgress } from './domain/progress';
+import { resolveHabits } from './domain/habits';
+import { effectiveStatus, periodKey, todayISO, monthLabel, addMonthsISO } from './utils/helpers';
+
+const STUDENT_TABS = new Set(['dashboard', 'workout', 'routines', 'feedback', 'habits', 'anthropometry', 'strength', 'videos', 'payments', 'profile']);
+const COACH_ONLY_TABS = ['templates', 'students', 'users', 'settings'];
 
 export default function App() {
-  const [appState, setAppState] = useState(loadAppState);
-  const [currentTab, setCurrentTab] = useState('dashboard');
-  const [currentRole, setCurrentRole] = useState('coach'); // 'coach' | 'student'
+  const data = useAppData();
+
+  if (data.mode === 'cloud' && data.status !== 'ready') {
+    return <AuthScreen data={data} />;
+  }
+  if (!data.state) {
+    return <div className="min-h-screen flex items-center justify-center text-slate-400 text-sm">Cargando…</div>;
+  }
+  return <MainApp data={data} />;
+}
+
+function MainApp({ data }) {
+  const { state, actions, mode, profile } = data;
+  const isCloud = mode === 'cloud';
+  const lockedRole = isCloud ? profile?.role : null; // en la nube el rol lo define la cuenta
+
+  // Accesos directos del ícono (mantener presionado): /?tab=workout, /?tab=payments
+  const [currentTab, setCurrentTabRaw] = useState(() => {
+    try {
+      const t = new URLSearchParams(window.location.search).get('tab');
+      return t && (STUDENT_TABS.has(t) || COACH_ONLY_TABS.includes(t)) ? t : 'dashboard';
+    } catch (e) { return 'dashboard'; }
+  });
+  const setCurrentTab = useCallback((t) => {
+    setCurrentTabRaw(t);
+    // Cada pantalla arranca desde arriba (en el celular quedaba scrolleada a la mitad).
+    window.scrollTo({ top: 0 });
+    document.getElementById('contenido')?.scrollTo?.({ top: 0 });
+  }, []);
+  const [demoRole, setDemoRole] = useState('coach');
+  const currentRole = lockedRole || demoRole;
   const [selectedVideo, setSelectedVideo] = useState(null);
   const [activeWorkoutDay, setActiveWorkoutDay] = useState(null);
   const [activeMesoName, setActiveMesoName] = useState(null);
-
-  // Modals
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
   const [isBadgesModalOpen, setIsBadgesModalOpen] = useState(false);
+  const [toast, setToast] = useState(null);
+  const notify = useCallback((message, kind = 'ok') => setToast({ message, kind, at: Date.now() }), []);
 
-  // Sync to local storage
+  // Alumno activo: el propio (alumno en la nube) o el que elige el profe en el selector.
+  const [pickedStudentId, setPickedStudentId] = useState(() => {
+    try { return localStorage.getItem('nexcoach_active_student') || null; } catch (e) { return null; }
+  });
+  const activeStudentId = (lockedRole === 'student' ? profile.studentId : null)
+    || (state.students.some(s => s.id === pickedStudentId) ? pickedStudentId : state.students[0]?.id)
+    || null;
+  const setActiveStudentId = (id) => {
+    setPickedStudentId(id);
+    setActiveWorkoutDay(null);
+    try { localStorage.setItem('nexcoach_active_student', id); } catch (e) { /* noop */ }
+  };
+
+  // Acciones con aviso de error (en la nube puede fallar la conexión o un permiso).
+  const run = useCallback(async (fn, okMsg) => {
+    try {
+      await fn();
+      if (okMsg) notify(okMsg);
+      return true;
+    } catch (e) {
+      console.error(e);
+      notify(e.message || 'No se pudo guardar. Revisá la conexión.', 'error');
+      return false;
+    }
+  }, [notify]);
+
+  // Cuotas del mes: el profe las genera solas al abrir la app (IDs fijos, no se duplican).
   useEffect(() => {
-    saveAppState(appState);
-  }, [appState]);
+    if (currentRole !== 'coach') return;
+    const missing = missingMonthlyCharges(state);
+    if (missing.length) run(() => actions.upsert('payments', missing));
+  }, [state.students, state.payments, state.plans, state.coach?.billingDay, currentRole]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Role change logic
-  const handleRoleChange = (role) => {
-    setCurrentRole(role);
-    if (role === 'student' && (currentTab === 'students' || currentTab === 'templates')) {
-      setCurrentTab('workout');
-    }
-  };
+  // Estado derivado para las pantallas.
+  const viewState = useMemo(() => {
+    const today = todayISO();
+    const payments = state.payments.map(p => ({ ...p, status: effectiveStatus(p, today) }));
+    const students = state.students.map(s => {
+      const latest = payments
+        .filter(p => p.studentId === s.id)
+        .sort((a, b) => periodKey(b.monthPeriod) - periodKey(a.monthPeriod))[0];
+      const access = computeAccess(s, payments, state.coach, today);
+      const base = latest ? { ...s, paymentStatus: latest.status, nextDueDate: latest.status === 'paid' ? s.nextDueDate : latest.dueDate } : s;
+      return { ...base, access };
+    });
+    const activeStudent = students.find(s => s.id === activeStudentId) || null;
+    const scoped = activeStudent ? scopeToStudent({ ...state, payments }, activeStudent.id) : scopeToStudent({}, null);
+    const studentPlan = state.plans.find(p => p.id === activeStudent?.planId);
+    const habitsDoc = activeStudent ? resolveHabits(scoped.habits, activeStudent.id, today) : null;
+    const progress = computeProgress({ studentPlan, scoped, today });
+    // Para el alumno, las correcciones de técnica son solo las suyas.
+    const techniqueSubmissions = currentRole === 'student' ? scoped.techniqueSubmissions : state.techniqueSubmissions;
+    const activeAccess = activeStudent?.access || { blocked: false, reason: 'ok' };
+    return { ...state, payments, students, techniqueSubmissions, activeStudent, activeAccess, scoped, studentPlan, habitsDoc, progress };
+  }, [state, activeStudentId, currentRole]);
 
-  // Payment handlers
-  const handleUpdatePayment = (updatedPayment) => {
-    setAppState(prev => {
-      const nextPayments = prev.payments.map(p => p.id === updatedPayment.id ? updatedPayment : p);
-      
-      const nextStudents = prev.students.map(s => {
-        if (s.id === updatedPayment.studentId && updatedPayment.monthPeriod.includes('Octubre')) {
-          return {
-            ...s,
-            paymentStatus: updatedPayment.status,
-            lastPaymentDate: updatedPayment.paidDate || s.lastPaymentDate
-          };
-        }
-        return s;
+  // El profe mantiene actualizado el campo "blocked" de cada alumno (las reglas de seguridad lo usan;
+  // el servidor hace lo mismo todos los días y cuando cambia una cuota).
+  useEffect(() => {
+    if (currentRole !== 'coach') return;
+    const changed = viewState.students
+      .filter(s => Boolean(s.blocked) !== s.access.blocked || (s.blockReason || 'ok') !== s.access.reason)
+      .map(s => {
+        const raw = state.students.find(x => x.id === s.id);
+        return { ...raw, blocked: s.access.blocked, blockReason: s.access.reason };
       });
+    if (changed.length) run(() => actions.upsert('students', changed));
+  }, [viewState.students, currentRole]); // eslint-disable-line react-hooks/exhaustive-deps
 
-      return {
-        ...prev,
-        payments: nextPayments,
-        students: nextStudents
+  // Volver de conectar Mercado Pago (?mpconnect=ok|error|cancelled|expired)
+  useEffect(() => {
+    try {
+      const st = new URLSearchParams(window.location.search).get('mpconnect');
+      if (!st) return;
+      const msgs = {
+        ok: ['¡Listo! Mercado Pago quedó conectado. Tus alumnos ya pueden pagar la cuota desde la app.', 'ok'],
+        cancelled: ['Cancelaste la conexión con Mercado Pago.', 'error'],
+        expired: ['La conexión tardó demasiado. Probá de nuevo.', 'error'],
+        error: ['Mercado Pago no pudo completar la conexión. Probá de nuevo en unos minutos.', 'error']
       };
+      const [m, k] = msgs[st] || msgs.error;
+      notify(m, k);
+      setCurrentTab('settings');
+      window.history.replaceState(window.history.state, '', window.location.pathname);
+    } catch (e) { /* noop */ }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Botón "Atrás" de Android: desde cualquier pantalla vuelve al inicio; en el inicio sale.
+  useEffect(() => setRootBackHandler(() => {
+    if (currentTab !== 'dashboard') { setCurrentTab('dashboard'); return true; }
+    return false;
+  }), [currentTab, setCurrentTab]);
+
+  // La pantalla no se apaga mientras se entrena.
+  useEffect(() => {
+    keepScreenOn(currentTab === 'workout');
+    return () => { keepScreenOn(false); };
+  }, [currentTab]);
+
+  // Aviso al volver de Mercado Pago (?mp=ok|pending|error)
+  useEffect(() => {
+    try {
+      const mp = new URLSearchParams(window.location.search).get('mp');
+      if (!mp) return;
+      if (mp === 'ok') notify('¡Pago acreditado! La cuota se marca pagada en unos segundos.');
+      else if (mp === 'pending') notify('El pago quedó pendiente. Te avisamos cuando se acredite.');
+      else notify('El pago no se completó. Podés intentar de nuevo o pagar por transferencia.', 'error');
+      setCurrentTab('payments');
+      window.history.replaceState(window.history.state, '', window.location.pathname);
+    } catch (e) { /* noop */ }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleRoleChange = (role) => {
+    setDemoRole(role);
+    if (role === 'student' && !STUDENT_TABS.has(currentTab)) setCurrentTab('workout');
+    if (role === 'coach' && currentTab === 'profile') setCurrentTab('dashboard');
+  };
+
+  // ---------------------------------------------------------------- Pagos
+  const handleUpdatePayment = (p) => run(async () => {
+    await actions.upsert('payments', p);
+    if (p.status === 'paid') {
+      const s = state.students.find(x => x.id === p.studentId);
+      if (s) await actions.upsert('students', { ...s, lastPaymentDate: p.paidDate || s.lastPaymentDate, nextDueDate: addMonthsISO(p.dueDate || todayISO(), 1) });
+    }
+  });
+  const handleAddPayment = (p) => run(() => actions.upsert('payments', p), 'Cuota creada');
+  const handleUpdateCoachInfo = (patch, okMsg = 'Datos guardados') => run(() => actions.updateCoach(patch), okMsg);
+  const handleDeletePayment = (id) => run(() => actions.remove('payments', id), 'Cuota eliminada');
+
+  // ---------------------------------------------------------------- Planes
+  const handleSavePlan = (plan, { updatePending } = {}) => run(async () => {
+    await actions.upsert('plans', plan);
+    if (updatePending) {
+      const studentIds = new Set(state.students.filter(s => s.planId === plan.id).map(s => s.id));
+      const pend = state.payments.filter(p => studentIds.has(p.studentId) && p.status !== 'paid' && p.status !== 'waived' && p.amount !== plan.price);
+      if (pend.length) await actions.upsert('payments', pend.map(p => ({ ...p, amount: plan.price })));
+    }
+  }, 'Plan guardado');
+  const handleDeletePlan = (id) => run(() => actions.remove('plans', id), 'Plan eliminado');
+
+  // ---------------------------------------------------------------- Videoteca
+  const handleSaveVideo = (video) => run(() => actions.upsert('videoLibrary', video), 'Video guardado');
+  const handleDeleteVideo = (video) => run(async () => {
+    await actions.remove('videoLibrary', video.id);
+    if (video.storagePath) await actions.deleteFile(video.storagePath).catch(() => {});
+    if (video.thumbPath) await actions.deleteFile(video.thumbPath).catch(() => {});
+  }, 'Video eliminado');
+
+  // ---------------------------------------------------------------- Perfil del alumno
+  const handleSaveOwnProfile = (studentId, patch) => run(() => (currentRole === 'student'
+    ? actions.updateOwnProfile(studentId, patch)
+    : actions.upsert('students', { ...state.students.find(x => x.id === studentId), ...patch })), 'Datos guardados');
+  const handleResetPassword = () => run(() => data.auth.resetPassword(data.user?.email || ''), 'Te mandamos un email para crear una contraseña nueva.');
+
+  // ---------------------------------------------------------------- Alumnos
+  const handleAddStudent = (newStudent) => run(async () => {
+    const plan = state.plans.find(p => p.id === newStudent.planId);
+    const [y, m] = todayISO().split('-').map(Number);
+    await actions.upsert('students', newStudent);
+    await actions.upsert('payments', {
+      id: monthlyPaymentId(newStudent.id, y, m - 1),
+      studentId: newStudent.id,
+      studentName: newStudent.name,
+      monthPeriod: monthLabel(),
+      amount: plan?.price || 0,
+      dueDate: newStudent.nextDueDate,
+      paidDate: null,
+      status: 'pending',
+      method: 'Transferencia Bancaria',
+      receiptUrl: null,
+      notes: 'Primera cuota generada al dar de alta al alumno.'
     });
+    await actions.upsert('habits', emptyHabits(newStudent.id));
+    setActiveStudentId(newStudent.id);
+  }, 'Alumno creado');
+
+  const handleUpdateStudent = (input) => run(async () => {
+    // "access" se calcula en pantalla: no se guarda.
+    const { access, ...s } = input; // eslint-disable-line no-unused-vars
+    await actions.upsert('students', s);
+    // Si cambió el nombre, se actualiza en sus cuotas pendientes.
+    const pend = state.payments.filter(p => p.studentId === s.id && p.status !== 'paid' && p.studentName !== s.name);
+    if (pend.length) await actions.upsert('payments', pend.map(p => ({ ...p, studentName: s.name })));
+  }, 'Alumno actualizado');
+
+  // ---------------------------------------------------------------- Seguimiento
+  const handleAddMeasurement = (m) => run(() => actions.upsert('anthropometry', { id: newId('anth'), studentId: activeStudentId, ...m }), 'Medidas guardadas');
+  const handleAddStrengthLog = (l) => run(() => actions.upsert('strengthProgression', { id: newId('str'), studentId: activeStudentId, ...l }), 'Registro de fuerza guardado');
+  const handleAddWeight = (w) => run(() => actions.upsert('weightHistory', { id: newId('wt'), studentId: w.studentId || activeStudentId, ...w }), 'Peso registrado');
+  const handleUpdateRecord = (col, rec, msg = 'Cambios guardados') => run(() => actions.upsert(col, rec), msg);
+  const handleDeleteRecord = (col, id, msg = 'Registro eliminado') => run(() => actions.remove(col, id), msg);
+
+  const handleAddSubmission = (sub) => run(() => actions.upsert('techniqueSubmissions', sub), 'Video enviado al profe');
+  const handleReviewSubmission = (subId, review) => run(async () => {
+    const sub = state.techniqueSubmissions.find(s => s.id === subId);
+    if (sub) await actions.upsert('techniqueSubmissions', { ...sub, ...review });
+  }, 'Corrección guardada');
+
+  const handleUpdateHabits = (patch) => {
+    if (!activeStudentId) return;
+    const current = viewState.habitsDoc || emptyHabits(activeStudentId);
+    run(() => actions.upsert('habits', { ...current, ...patch, id: activeStudentId, studentId: activeStudentId }));
   };
 
-  const handleAddPayment = (newPayment) => {
-    setAppState(prev => ({
-      ...prev,
-      payments: [newPayment, ...prev.payments]
-    }));
-  };
+  const handleSaveWorkoutSession = (session) => run(() => actions.upsert('workoutLogs', { ...session, studentId: activeStudentId }), 'Sesión guardada');
 
-  const handleUpdateCoachInfo = (bankInfo) => {
-    setAppState(prev => ({
-      ...prev,
-      coach: {
-        ...prev.coach,
-        ...bankInfo
-      }
-    }));
-  };
+  // ---------------------------------------------------------------- Rutinas y plantillas
+  const handleSaveMesocycle = (meso) => run(() => actions.upsert('mesocycles', { ...meso, studentId: meso.studentId || activeStudentId }), 'Rutina guardada');
+  const handleDeleteMesocycle = (id) => run(() => actions.remove('mesocycles', id), 'Mesociclo eliminado');
+  const handleSaveTemplate = (tmpl) => run(() => actions.upsert('routineTemplates', tmpl), 'Plantilla guardada');
+  const handleDeleteTemplate = (id) => run(() => actions.remove('routineTemplates', id), 'Plantilla eliminada');
 
-  // Student handler
-  const handleAddStudent = (newStudent) => {
-    setAppState(prev => ({
-      ...prev,
-      students: [newStudent, ...prev.students]
-    }));
-  };
-
-  // Anthropometry handler
-  const handleAddMeasurement = (newMeso) => {
-    setAppState(prev => ({
-      ...prev,
-      anthropometry: [...prev.anthropometry, newMeso]
-    }));
-  };
-
-  // Strength log handler
-  const handleAddStrengthLog = (newLog) => {
-    setAppState(prev => ({
-      ...prev,
-      strengthProgression: [...prev.strengthProgression, newLog]
-    }));
-  };
-
-  // Technique Feedback Handlers
-  const handleAddSubmission = (newSub) => {
-    setAppState(prev => ({
-      ...prev,
-      techniqueSubmissions: [newSub, ...(prev.techniqueSubmissions || [])]
-    }));
-  };
-
-  const handleReviewSubmission = (subId, reviewData) => {
-    setAppState(prev => ({
-      ...prev,
-      techniqueSubmissions: (prev.techniqueSubmissions || []).map(s =>
-        s.id === subId ? { ...s, ...reviewData } : s
-      )
-    }));
-  };
-
-  // Routine Templates Handler
   const handleApplyTemplate = ({ templateId, studentId, mesoName }) => {
-    setAppState(prev => {
-      const clonedDays = (prev.mesocycles[0]?.days || []).map(d => ({
-        ...d,
-        id: `day-${Date.now()}-${Math.random()}`
-      }));
-
-      const newMeso = {
-        id: `meso-${Date.now()}`,
-        name: mesoName,
-        focus: `Plan basado en plantilla ${templateId}`,
-        days: clonedDays
-      };
-
-      return {
-        ...prev,
-        mesocycles: [...prev.mesocycles, newMeso]
-      };
-    });
+    const template = state.routineTemplates.find(t => t.id === templateId);
+    const student = state.students.find(s => s.id === studentId);
+    if (!template) return Promise.resolve(false);
+    return run(() => actions.upsert('mesocycles', {
+      id: newId('meso'),
+      name: mesoName,
+      focus: `${template.name} — ${template.description}`,
+      templateId,
+      studentId,
+      studentName: student?.name || null,
+      createdAt: todayISO(),
+      days: cloneDays(template.days)
+    }));
   };
 
-  // Reset demo data handler
   const handleResetData = () => {
-    if (window.confirm("¿Deseas restablecer todos los datos originales de la planilla de Google Sheets?")) {
-      const fresh = resetAppState();
-      setAppState(fresh);
+    if (window.confirm('¿Restablecer todos los datos de la demo? Se pierden los cambios hechos en este dispositivo.')) {
+      actions.reset();
+      notify('Datos de la demo restablecidos');
     }
   };
 
-  // Switch to workout view from routines
   const handleStartWorkout = (day, mesoName) => {
     setActiveWorkoutDay(day);
     setActiveMesoName(mesoName);
     setCurrentTab('workout');
   };
 
+  // Alumno bloqueado: solo puede usar "Mi cuota" y "Mi perfil".
+  const isLockedOut = currentRole === 'student' && viewState.activeAccess.blocked && !TABS_ALLOWED_WHEN_BLOCKED.has(currentTab);
+
+  const openReport = () => setIsReportModalOpen(true);
+  const openBadges = () => setIsBadgesModalOpen(true);
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-emerald-500 selection:text-slate-950">
-      {/* PWA Install Banner */}
+      <a href="#contenido" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[100] focus:px-3 focus:py-2 focus:rounded-lg focus:bg-emerald-500 focus:text-slate-950 focus:font-bold">
+        Saltar al contenido
+      </a>
+      <AppStatusBar />
       <PWAInstallBanner />
 
-      {/* Top Header */}
       <Navbar
         currentRole={currentRole}
-        setCurrentRole={handleRoleChange}
-        appState={appState}
-        onResetData={handleResetData}
+        setCurrentRole={lockedRole ? null : handleRoleChange}
+        appState={viewState}
+        onResetData={mode === 'local' ? handleResetData : null}
+        onOpenBadges={openBadges}
+        activeStudentId={activeStudentId}
+        onChangeStudent={lockedRole === 'student' ? null : setActiveStudentId}
+        mode={mode}
+        user={data.user}
+        onSignOut={isCloud ? () => data.auth.signOut() : null}
+        onExitDemo={mode === 'local' && data.cloudAvailable ? data.exitDemo : null}
       />
 
-      {/* Main Container */}
+      {data.storageWarning && (
+        <div role="alert" className="bg-rose-950 border-b border-rose-500/40 text-rose-200 text-xs px-4 py-2">
+          El navegador no tiene más espacio para guardar datos de la demo. Borrá fotos de comidas o restablecé la demo.
+        </div>
+      )}
+
       <div className="flex-1 flex flex-col md:flex-row max-w-7xl w-full mx-auto">
-        {/* Desktop Sidebar */}
         <div className="hidden md:flex">
           <Sidebar
             currentTab={currentTab}
             setCurrentTab={setCurrentTab}
             currentRole={currentRole}
-            appState={appState}
-            onOpenReport={() => setIsReportModalOpen(true)}
-            onOpenBadges={() => setIsBadgesModalOpen(true)}
+            appState={viewState}
+            onOpenReport={openReport}
+            onOpenBadges={openBadges}
           />
         </div>
 
-        {/* Content Area */}
-        <main className="flex-1 p-3.5 sm:p-6 lg:p-8 overflow-y-auto pb-24 md:pb-8">
+        <main id="contenido" tabIndex={-1} className="flex-1 min-w-0 p-3.5 sm:p-6 lg:p-8 overflow-y-auto pb-24 md:pb-8 focus:outline-none">
+          {isLockedOut ? (
+            <LockScreen access={viewState.activeAccess} coach={viewState.coach} onGoToPayments={() => setCurrentTab('payments')} />
+          ) : (<>
+          {currentRole === 'coach' && viewState.activeAccess.blocked && !['users', 'settings', 'students', 'templates'].includes(currentTab) && (
+            <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-200 text-xs font-semibold">
+              <span>{viewState.activeStudent?.name} tiene el acceso bloqueado ({viewState.activeAccess.reason === 'unpaid' ? 'cuota impaga' : 'manual'}): él solo ve "Mi cuota".</span>
+              <button onClick={() => setCurrentTab('users')} className="underline">Gestionar acceso</button>
+            </div>
+          )}
           {currentTab === 'dashboard' && (
-            <DashboardView
-              appState={appState}
-              setCurrentTab={setCurrentTab}
-              setSelectedVideo={setSelectedVideo}
-              currentRole={currentRole}
-              onOpenReport={() => setIsReportModalOpen(true)}
-              onOpenBadges={() => setIsBadgesModalOpen(true)}
-            />
+            <DashboardView appState={viewState} setCurrentTab={setCurrentTab} setSelectedVideo={setSelectedVideo}
+              currentRole={currentRole} onOpenReport={openReport} onOpenBadges={openBadges}
+              onDeleteSession={(id) => handleDeleteRecord('workoutLogs', id, 'Sesión eliminada')} />
           )}
-
           {currentTab === 'workout' && (
-            <WorkoutView
-              appState={appState}
-              setSelectedVideo={setSelectedVideo}
-              activeWorkoutDay={activeWorkoutDay}
-              mesoName={activeMesoName}
-            />
+            <WorkoutView key={`${activeStudentId}-${activeWorkoutDay?.id || 'auto'}`} appState={viewState}
+              setSelectedVideo={setSelectedVideo} activeWorkoutDay={activeWorkoutDay} mesoName={activeMesoName}
+              onSaveSession={handleSaveWorkoutSession} onExit={() => setCurrentTab('dashboard')}
+              onGoToRoutines={() => setCurrentTab('routines')} />
           )}
-
           {currentTab === 'routines' && (
-            <RoutinesView
-              appState={appState}
-              setSelectedVideo={setSelectedVideo}
-              onStartWorkout={handleStartWorkout}
-            />
+            <RoutinesView key={activeStudentId} appState={viewState} currentRole={currentRole}
+              setSelectedVideo={setSelectedVideo} onStartWorkout={handleStartWorkout}
+              onSaveMesocycle={handleSaveMesocycle} onDeleteMesocycle={handleDeleteMesocycle}
+              onSaveTemplate={handleSaveTemplate} onGoToTemplates={() => setCurrentTab('templates')} />
           )}
-
           {currentTab === 'feedback' && (
-            <TechniqueFeedbackView
-              appState={appState}
-              currentRole={currentRole}
-              onAddSubmission={handleAddSubmission}
-              onReviewSubmission={handleReviewSubmission}
-              setSelectedVideo={setSelectedVideo}
-            />
+            <TechniqueFeedbackView appState={viewState} currentRole={currentRole}
+              onAddSubmission={handleAddSubmission} onReviewSubmission={handleReviewSubmission}
+              onDeleteSubmission={(sub) => handleDeleteRecord('techniqueSubmissions', sub.id, 'Video eliminado')}
+              setSelectedVideo={setSelectedVideo} uploadFile={actions.uploadFile} mode={mode} />
           )}
-
           {currentTab === 'habits' && (
-            <HabitsNutritionView
-              appState={appState}
-              currentRole={currentRole}
-            />
+            <HabitsNutritionView appState={viewState} currentRole={currentRole}
+              onUpdateHabits={handleUpdateHabits} uploadFile={actions.uploadFile} notify={notify} />
           )}
-
-          {currentTab === 'templates' && (
-            <RoutineTemplatesView
-              appState={appState}
-              onApplyTemplate={handleApplyTemplate}
-            />
+          {currentTab === 'templates' && currentRole === 'coach' && (
+            <RoutineTemplatesView appState={viewState} onApplyTemplate={handleApplyTemplate}
+              onSaveTemplate={handleSaveTemplate} onDeleteTemplate={handleDeleteTemplate} />
           )}
-
-          {currentTab === 'students' && (
-            <StudentsView
-              appState={appState}
-              onAddStudent={handleAddStudent}
-            />
+          {currentTab === 'students' && currentRole === 'coach' && (
+            <StudentsView appState={viewState} onAddStudent={handleAddStudent} onUpdateStudent={handleUpdateStudent}
+              onAddWeight={handleAddWeight} onDeleteRecord={handleDeleteRecord} onUpdateRecord={handleUpdateRecord} activeStudentId={activeStudentId} onSelectStudent={setActiveStudentId}
+              createInvite={actions.createInvite} mode={mode} notify={notify} />
           )}
-
           {currentTab === 'anthropometry' && (
-            <AnthropometryView
-              appState={appState}
-              onAddMeasurement={handleAddMeasurement}
-            />
+            <AnthropometryView key={activeStudentId} appState={viewState} currentRole={currentRole} onAddMeasurement={handleAddMeasurement}
+              onUpdateRecord={handleUpdateRecord} onDeleteRecord={handleDeleteRecord} />
           )}
-
           {currentTab === 'strength' && (
-            <StrengthProgressView
-              appState={appState}
-              onAddStrengthLog={handleAddStrengthLog}
-            />
+            <StrengthProgressView key={activeStudentId} appState={viewState} currentRole={currentRole} onAddStrengthLog={handleAddStrengthLog}
+              onUpdateRecord={handleUpdateRecord} onDeleteRecord={handleDeleteRecord} />
           )}
-
           {currentTab === 'videos' && (
-            <VideoLibraryView
-              appState={appState}
-              setSelectedVideo={setSelectedVideo}
-            />
+            <VideoLibraryView appState={viewState} setSelectedVideo={setSelectedVideo} currentRole={currentRole} mode={mode}
+              onSaveVideo={handleSaveVideo} onDeleteVideo={handleDeleteVideo} uploadVideo={actions.uploadLibraryVideo} notify={notify} />
           )}
-
           {currentTab === 'payments' && (
-            <PaymentsView
-              appState={appState}
-              onUpdatePayment={handleUpdatePayment}
-              onAddPayment={handleAddPayment}
-              onUpdateCoachInfo={handleUpdateCoachInfo}
-              currentRole={currentRole}
-            />
+            <PaymentsView appState={viewState} onUpdatePayment={handleUpdatePayment} onAddPayment={handleAddPayment}
+              onDeletePayment={handleDeletePayment}
+              onUpdateCoachInfo={handleUpdateCoachInfo} currentRole={currentRole} mode={mode}
+              mercadoPagoLink={actions.mercadoPagoLink} notify={notify} />
           )}
+          {currentTab === 'settings' && currentRole === 'coach' && (
+            <SettingsView appState={viewState} mode={mode} onUpdateCoach={handleUpdateCoachInfo}
+              onSavePlan={handleSavePlan} onDeletePlan={handleDeletePlan}
+              connectMercadoPago={actions.connectMercadoPago} disconnectMercadoPago={() => actions.disconnectMP()}
+              uploadPhoto={actions.uploadProfilePhoto} notify={notify} />
+          )}
+          {currentTab === 'users' && currentRole === 'coach' && (
+            <UsersView appState={viewState} mode={mode} onUpdateStudent={handleUpdateStudent}
+              createInvite={actions.createInvite} notify={notify}
+              onOpenStudent={(id) => { setActiveStudentId(id); setCurrentTab('students'); }} />
+          )}
+          {currentTab === 'profile' && currentRole === 'student' && (
+            <ProfileView appState={viewState} mode={mode} user={data.user} onSaveProfile={handleSaveOwnProfile}
+              uploadPhoto={actions.uploadProfilePhoto} onResetPassword={handleResetPassword}
+              onSignOut={isCloud ? () => data.auth.signOut() : null} notify={notify} />
+          )}
+          </>)}
         </main>
       </div>
 
-      {/* Mobile Fixed Bottom Navigation Bar */}
-      <BottomNav
-        currentTab={currentTab}
-        setCurrentTab={setCurrentTab}
-        currentRole={currentRole}
-        appState={appState}
-        onOpenReport={() => setIsReportModalOpen(true)}
-        onOpenBadges={() => setIsBadgesModalOpen(true)}
-      />
+      <BottomNav currentTab={currentTab} setCurrentTab={setCurrentTab} currentRole={currentRole}
+        appState={viewState} onOpenReport={openReport} onOpenBadges={openBadges} />
 
-      {/* Video Modal (Popup player for YouTube Shorts) */}
-      <VideoModal
-        video={selectedVideo}
-        onClose={() => setSelectedVideo(null)}
-      />
-
-      {/* Rest Timer Floating Component */}
+      <VideoModal video={selectedVideo} onClose={() => setSelectedVideo(null)} />
       <RestTimer />
-
-      {/* Monthly Report PDF Printable Modal */}
-      <ReportModal
-        isOpen={isReportModalOpen}
-        onClose={() => setIsReportModalOpen(false)}
-        appState={appState}
-      />
-
-      {/* Gamification & PR Badges Modal */}
-      <PRBadgesModal
-        isOpen={isBadgesModalOpen}
-        onClose={() => setIsBadgesModalOpen(false)}
-        appState={appState}
-      />
+      <ReportModal isOpen={isReportModalOpen} onClose={() => setIsReportModalOpen(false)} appState={viewState} />
+      <PRBadgesModal isOpen={isBadgesModalOpen} onClose={() => setIsBadgesModalOpen(false)} appState={viewState} />
+      <Toast toast={toast} onClose={() => setToast(null)} />
     </div>
   );
 }

@@ -60,6 +60,10 @@ Aplicación web y PWA mobile-first completa para preparadores físicos y alumnos
 
 ---
 
+## ⚙️ Puesta en marcha
+
+Firebase, Mercado Pago y bloqueo por cuota: ver [`CONFIGURACION.md`](CONFIGURACION.md). App Android: ver [`ANDROID.md`](ANDROID.md).
+
 ## 📱 PWA & Acceso Móvil
 
 - Optimizado para pantallas táctiles (*touch-action: manipulation*, `-webkit-tap-highlight-color: transparent`).

@@ -1,0 +1,45 @@
+rules_version = '2';
+
+// Fotos de comidas y videos de técnica: solo los ven el profe y el alumno dueño.
+service firebase.storage {
+  match /b/{bucket}/o {
+    function profile() {
+      return firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data;
+    }
+    function canAccess(coachId, sid) {
+      return request.auth != null && (
+        request.auth.uid == coachId
+        || (profile().role == 'student' && profile().coachId == coachId && profile().studentId == sid)
+      );
+    }
+
+    // Videoteca del profe: la ven todos sus alumnos habilitados, solo el profe sube y borra.
+    match /coaches/{coachId}/library/{file} {
+      allow read: if request.auth != null && (
+        request.auth.uid == coachId
+        || (profile().role == 'student' && profile().coachId == coachId
+            && firestore.get(/databases/(default)/documents/coaches/$(coachId)/students/$(profile().studentId)).data.get('blocked', false) != true)
+      );
+      allow create, update: if request.auth != null && request.auth.uid == coachId
+        && request.resource.size < 300 * 1024 * 1024
+        && (request.resource.contentType.matches('video/.*') || request.resource.contentType.matches('image/.*'));
+      allow delete: if request.auth != null && request.auth.uid == coachId;
+    }
+
+    // Foto de perfil del profe
+    match /coaches/{coachId}/profile/{file} {
+      allow read: if request.auth != null;
+      allow write: if request.auth != null && request.auth.uid == coachId
+        && request.resource.size < 5 * 1024 * 1024 && request.resource.contentType.matches('image/.*');
+    }
+
+    match /coaches/{coachId}/students/{sid}/{kind}/{file} {
+      allow read: if canAccess(coachId, sid);
+      allow create: if canAccess(coachId, sid)
+        && kind in ['meals', 'technique', 'avatar']
+        && request.resource.size < 50 * 1024 * 1024
+        && (request.resource.contentType.matches('image/.*') || request.resource.contentType.matches('video/.*'));
+      allow delete: if request.auth != null && request.auth.uid == coachId;
+    }
+  }
+}
