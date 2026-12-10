@@ -1,7 +1,7 @@
 // Reglas de cuotas: estado efectivo y generación automática de la cuota del mes.
-import { MONTHS, todayISO, periodKey } from '../utils/helpers';
+import { MONTHS, todayISO, periodKey } from '../utils/helpers.js';
 
-export { effectiveStatus } from '../utils/helpers';
+export { effectiveStatus } from '../utils/helpers.js';
 
 // ID determinístico: si dos dispositivos generan la misma cuota, no se duplica.
 export const monthlyPaymentId = (studentId, year, monthIdx) =>

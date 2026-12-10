@@ -16,12 +16,13 @@ import {
   Award,
   Clock,
   ShieldCheck,
-  ChevronRight
+  ChevronRight,
+  Trash2
 } from 'lucide-react';
 import { latestPeriod, formatDate, addDaysISO, todayISO } from '../utils/helpers';
 import Avatar from '../components/Avatar';
 
-export default function DashboardView({ appState, setCurrentTab, setSelectedVideo, currentRole, onOpenReport, onOpenBadges }) {
+export default function DashboardView({ appState, setCurrentTab, setSelectedVideo, currentRole, onOpenReport, onOpenBadges, onDeleteSession }) {
   const currentStudent = appState.activeStudent;
   const scoped = appState.scoped;
   const progress = appState.progress;
@@ -43,7 +44,7 @@ export default function DashboardView({ appState, setCurrentTab, setSelectedVide
 
   // Estado de cuota de la alumna del portal
   const studentUnpaid = appState.payments
-    .filter(p => p.studentId === currentStudent?.id && p.status !== 'paid')
+    .filter(p => p.studentId === currentStudent?.id && p.status !== 'paid' && p.status !== 'waived')
     .sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || ''))[0];
   const studentLastPaid = appState.payments
     .filter(p => p.studentId === currentStudent?.id && p.status === 'paid')
@@ -466,7 +467,13 @@ export default function DashboardView({ appState, setCurrentTab, setSelectedVide
                       <strong className="text-white block">{ses.dayName} • {formatDate(ses.date)}</strong>
                       <span className="text-slate-400">{ses.completedSets}/{ses.totalSets} series • {Math.round(ses.durationSeconds / 60)} min</span>
                     </div>
-                    <span className="px-2 py-0.5 rounded-full bg-volt-neon/10 text-volt-neon border border-volt-neon/30 font-black shrink-0">RPE {ses.rpe}</span>
+                    <span className="flex items-center gap-1.5 shrink-0">
+                      <span className="px-2 py-0.5 rounded-full bg-volt-neon/10 text-volt-neon border border-volt-neon/30 font-black">RPE {ses.rpe}</span>
+                      {currentRole === 'coach' && onDeleteSession && (
+                        <button onClick={() => window.confirm(`¿Eliminar la sesión del ${formatDate(ses.date)}?`) && onDeleteSession(ses.id)}
+                          aria-label={`Eliminar sesión del ${formatDate(ses.date)}`} className="p-1 rounded-md text-slate-500 hover:text-rose-400"><Trash2 className="w-3.5 h-3.5" /></button>
+                      )}
+                    </span>
                   </div>
                 ))}
               </div>

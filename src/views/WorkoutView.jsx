@@ -171,6 +171,7 @@ function WorkoutSession({ appState, setSelectedVideo, activeWorkoutDay, mesoName
           <h1 className="text-xl sm:text-3xl font-black text-white mt-1 uppercase tracking-tight font-display">
             {currentDay.name} — <span className="text-gradient-volt">{currentDay.focus}</span>
           </h1>
+          {currentDay.notes && <p className="text-xs text-amber-200/90 mt-1">📝 {currentDay.notes}</p>}
           <div className="flex items-center gap-3 mt-2 text-xs text-slate-300">
             <span className="flex items-center gap-1.5 text-volt-neon font-black">
               <Clock className="w-3.5 h-3.5" />
@@ -295,7 +296,11 @@ function WorkoutSession({ appState, setSelectedVideo, activeWorkoutDay, mesoName
                         </div>
                         <div className="text-[11px] text-slate-400 mt-1">
                           Repeticiones: <span className="text-emerald-400 font-bold">{ex.setsReps}</span>
+                          {ex.rest ? <> • Descanso: <span className="text-slate-200 font-bold">{ex.rest}</span></> : null}
                         </div>
+                        {ex.notes && (
+                          <p className="text-[11px] text-amber-200/90 mt-1.5 p-2 rounded-lg bg-amber-500/10 border border-amber-500/20">📝 {ex.notes}</p>
+                        )}
                       </div>
 
                       {video && (

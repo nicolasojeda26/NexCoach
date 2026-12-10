@@ -14,8 +14,11 @@ import {
   BarChart3,
   LineChart
 } from 'lucide-react';
+import EditRecordModal from '../components/EditRecordModal';
+import { Edit2 } from 'lucide-react';
 
-export default function StrengthProgressView({ appState, onAddStrengthLog, currentRole }) {
+export default function StrengthProgressView({ appState, onAddStrengthLog, currentRole, onUpdateRecord, onDeleteRecord }) {
+  const [editingLog, setEditingLog] = useState(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedExerciseFilter, setSelectedExerciseFilter] = useState('totalKilos');
 
@@ -499,6 +502,7 @@ export default function StrengthProgressView({ appState, onAddStrengthLog, curre
                 <th className="py-3.5 px-4">Despegue Hex.</th>
                 <th className="py-3.5 px-4">Sentadilla Med.</th>
                 <th className="py-3.5 px-4 text-volt">Kilos Movidos</th>
+                {currentRole === 'coach' && <th className="py-3.5 px-4"><span className="sr-only">Editar</span></th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/80 font-mono">
@@ -506,7 +510,7 @@ export default function StrengthProgressView({ appState, onAddStrengthLog, curre
                 const isLatest = idx === strengthLogs.length - 1;
                 return (
                   <tr
-                    key={log.mes}
+                    key={log.id || log.mes}
                     className={`transition-colors ${
                       isLatest ? 'bg-volt/5 hover:bg-volt/10' : 'hover:bg-slate-800/40'
                     }`}
@@ -526,6 +530,11 @@ export default function StrengthProgressView({ appState, onAddStrengthLog, curre
                     <td className="py-3.5 px-4 text-slate-300">{log.despegueHex} kg</td>
                     <td className="py-3.5 px-4 text-slate-300">{log.sentadillaMedia} kg</td>
                     <td className="py-3.5 px-4 font-black text-volt text-sm">{log.totalKilos} kg</td>
+                    {currentRole === 'coach' && (
+                      <td className="py-2 px-4">
+                        <button onClick={() => setEditingLog(log)} aria-label={`Editar ${log.mes}`} className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"><Edit2 className="w-3.5 h-3.5" /></button>
+                      </td>
+                    )}
                   </tr>
                 );
               })}
@@ -608,6 +617,23 @@ export default function StrengthProgressView({ appState, onAddStrengthLog, curre
             </div>
           </form>
         </div>
+      )}
+      {editingLog && (
+        <EditRecordModal
+          title={`Editar ${editingLog.mes}`}
+          initial={editingLog}
+          fields={[
+            { key: 'mes', label: 'Nombre del registro', required: true, full: true },
+            ...[['pressPlano','Press plano'],['remoBarra','Remo con barra'],['sentadillaProfunda','Sentadilla profunda'],['pesoMuerto','Peso muerto'],['despegueHex','Despegue hexagonal'],['sentadillaMedia','Sentadilla media']].map(([key, label]) => ({ key, label: `${label} (kg)`, type: 'number', min: 0, step: 0.5, required: true }))
+          ]}
+          onSave={(v) => {
+            const total = [['pressPlano','Press plano'],['remoBarra','Remo con barra'],['sentadillaProfunda','Sentadilla profunda'],['pesoMuerto','Peso muerto'],['despegueHex','Despegue hexagonal'],['sentadillaMedia','Sentadilla media']].reduce((acc, [k]) => acc + (Number(v[k]) || 0), 0);
+            return onUpdateRecord('strengthProgression', { ...editingLog, ...v, totalKilos: Math.round(total * 10) / 10 }, 'Registro actualizado');
+          }}
+          onDelete={() => onDeleteRecord('strengthProgression', editingLog.id, 'Registro eliminado')}
+          deleteConfirm={`¿Eliminar el registro "${editingLog.mes}"?`}
+          onClose={() => setEditingLog(null)}
+        />
       )}
     </div>
   );

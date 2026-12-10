@@ -128,3 +128,69 @@ test('solo el profe crea invitaciones para su espacio', async () => {
   await assertSucceeds(setDoc(doc(as(COACH), 'invites/ZZZZ2222'), { coachId: COACH, studentId: 'std-a', usedBy: null }));
   await assertFails(setDoc(doc(as('alu-a'), 'invites/YYYY2222'), { coachId: COACH, studentId: 'std-a', usedBy: null }));
 });
+
+// ------------------------------------------------------------------ Bloqueo, cuentas y perfil
+
+test('alumno bloqueado por cuota: no ve rutina ni videoteca, sí su cuota', async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, 'coaches/coach-1/students/std-a'), { name: 'Ana', blocked: true });
+    await setDoc(doc(db, 'coaches/coach-1/mesocycles/m-a'), { studentId: 'std-a', name: 'Meso' });
+    await setDoc(doc(db, 'coaches/coach-1/videoLibrary/v1'), { name: 'Video' });
+  });
+  const db = as('alu-a');
+  await assertFails(getDoc(doc(db, 'coaches/coach-1/mesocycles/m-a')));
+  await assertFails(getDocs(collection(db, 'coaches/coach-1/videoLibrary')));
+  await assertFails(setDoc(doc(db, 'coaches/coach-1/workoutLogs/s9'), { studentId: 'std-a', rpe: 7 }));
+  await assertSucceeds(getDoc(doc(db, 'coaches/coach-1/payments/p-a')));
+  await assertSucceeds(getDoc(doc(db, 'coaches/coach-1/students/std-a')));
+});
+
+test('alumno habilitado ve su rutina y la videoteca', async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, 'coaches/coach-1/students/std-a'), { name: 'Ana', blocked: false });
+    await setDoc(doc(db, 'coaches/coach-1/mesocycles/m-a'), { studentId: 'std-a', name: 'Meso' });
+    await setDoc(doc(db, 'coaches/coach-1/videoLibrary/v1'), { name: 'Video' });
+  });
+  const db = as('alu-a');
+  await assertSucceeds(getDoc(doc(db, 'coaches/coach-1/mesocycles/m-a')));
+  await assertSucceeds(getDocs(collection(db, 'coaches/coach-1/videoLibrary')));
+});
+
+test('cuenta desactivada por el profe: no lee nada', async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'coaches/coach-1/students/std-a'), { name: 'Ana', accountDisabled: true });
+  });
+  const db = as('alu-a');
+  await assertFails(getDoc(doc(db, 'coaches/coach-1/payments/p-a')));
+  await assertFails(getDoc(doc(db, 'coaches/coach-1')));
+});
+
+test('el alumno edita solo sus datos de contacto, nunca plan, bloqueo ni datos de otro', async () => {
+  const db = as('alu-a');
+  await assertSucceeds(updateDoc(doc(db, 'coaches/coach-1/students/std-a'), { phone: '+54 9 379 1', emergencyContact: 'Mamá', personalNotes: 'Rodilla' }));
+  await assertSucceeds(updateDoc(doc(db, 'coaches/coach-1/students/std-a'), { linkedUid: 'alu-a', accountEmail: 'a@a.com' }));
+  await assertFails(updateDoc(doc(db, 'coaches/coach-1/students/std-a'), { blocked: false }));
+  await assertFails(updateDoc(doc(db, 'coaches/coach-1/students/std-a'), { accessOverride: 'allow' }));
+  await assertFails(updateDoc(doc(db, 'coaches/coach-1/students/std-a'), { planId: 'barato' }));
+  await assertFails(updateDoc(doc(db, 'coaches/coach-1/students/std-a'), { linkedUid: 'otro-uid' }));
+  await assertFails(updateDoc(doc(db, 'coaches/coach-1/students/std-b'), { phone: '1' }));
+});
+
+test('tokens de Mercado Pago y estados de OAuth: inaccesibles desde la app', async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'coachSecrets/coach-1'), { mp: { accessToken: 'SECRETO' } });
+  });
+  await assertFails(getDoc(doc(as(COACH), 'coachSecrets/coach-1')));
+  await assertFails(setDoc(doc(as(COACH), 'coachSecrets/coach-1'), { mp: { accessToken: 'x' } }));
+  await assertFails(getDoc(doc(as('alu-a'), 'coachSecrets/coach-1')));
+  await assertFails(setDoc(doc(as(COACH), 'mpOAuthStates/abc'), { coachId: COACH }));
+});
+
+test('solo el profe gestiona planes y videoteca', async () => {
+  await assertSucceeds(setDoc(doc(as(COACH), 'coaches/coach-1/plans/plan-9'), { name: 'Nuevo', price: 1 }));
+  await assertSucceeds(setDoc(doc(as(COACH), 'coaches/coach-1/videoLibrary/v9'), { name: 'Propio', source: 'upload' }));
+  await assertFails(setDoc(doc(as('alu-a'), 'coaches/coach-1/plans/plan-9'), { name: 'Gratis', price: 0 }));
+  await assertFails(setDoc(doc(as('alu-a'), 'coaches/coach-1/videoLibrary/v9'), { name: 'x' }));
+});

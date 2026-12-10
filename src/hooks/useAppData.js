@@ -4,7 +4,9 @@ import { loadAppState, saveAppState, resetAppState } from '../data/storage';
 import {
   isFirebaseConfigured, onAuthChange, watchProfile, subscribeState, upsertDocs, removeDoc,
   updateCoachDoc, uploadStudentFile, createInvite as fbCreateInvite, createMercadoPagoLink,
-  signIn, signOut, signUpCoach, signUpStudent, resetPassword, createCoachSpace
+  signIn, signOut, signUpCoach, signUpStudent, resetPassword, createCoachSpace,
+  uploadLibraryFile, uploadCoachPhoto, deleteStorageFile, startMercadoPagoConnect, disconnectMercadoPago,
+  updateOwnStudentProfile
 } from '../services/firebase';
 import { compressImage, fileToDataURL, MAX_VIDEO_MB } from '../utils/media';
 
@@ -135,8 +137,57 @@ export function useAppData() {
     return createMercadoPagoLink(paymentId);
   }, [mode]);
 
-  const actions = useMemo(() => ({ upsert, remove, updateCoach, reset, uploadFile, createInvite, mercadoPagoLink }),
-    [upsert, remove, updateCoach, reset, uploadFile, createInvite, mercadoPagoLink]);
+  // Videos propios de la videoteca (o miniatura). En la demo, solo por link.
+  const uploadLibraryVideo = useCallback(async (file, onProgress) => {
+    if (mode === 'local') throw new Error('En la demo los videos se agregan por link de YouTube. Con la app en la nube se suben desde el celular o la compu.');
+    const isVideo = file.type.startsWith('video/');
+    const isImage = file.type.startsWith('image/');
+    if (!isVideo && !isImage) throw new Error('El archivo tiene que ser un video.');
+    if (file.size > 300 * 1024 * 1024) throw new Error('El video supera los 300 MB. Recortalo o comprimilo antes de subirlo.');
+    return uploadLibraryFile(coachId, isImage ? await compressImage(file, { maxSide: 720 }) : file, onProgress);
+  }, [mode, coachId]);
+
+  const uploadProfilePhoto = useCallback(async (file, onProgress, studentId) => {
+    if (!file.type.startsWith('image/')) throw new Error('Elegí una foto.');
+    const small = await compressImage(file, { maxSide: 400, quality: 0.8 });
+    if (mode === 'local') { onProgress?.(100); return { url: await fileToDataURL(small), path: null }; }
+    return studentId
+      ? uploadStudentFile(coachId, studentId, 'avatar', small, onProgress)
+      : uploadCoachPhoto(coachId, small, onProgress);
+  }, [mode, coachId]);
+
+  const deleteFile = useCallback(async (path) => {
+    if (mode === 'cloud' && path) await deleteStorageFile(path);
+  }, [mode]);
+
+  const connectMercadoPago = useCallback(async () => {
+    if (mode !== 'cloud') throw new Error('La conexión con Mercado Pago funciona con la app en la nube (Firebase).');
+    const { url } = await startMercadoPagoConnect();
+    return url;
+  }, [mode]);
+
+  const disconnectMP = useCallback(async () => {
+    if (mode !== 'cloud') {
+      setLocalState(prev => ({ ...prev, coach: { ...prev.coach, mpEnabled: false, mpConnected: null } }));
+      return;
+    }
+    await disconnectMercadoPago();
+  }, [mode]);
+
+  // El alumno edita sus propios datos de contacto (en la nube, solo los campos permitidos por las reglas).
+  const updateOwnProfile = useCallback(async (studentId, patch) => {
+    if (mode === 'local') {
+      setLocalState(prev => ({ ...prev, students: prev.students.map(s => (s.id === studentId ? { ...s, ...patch } : s)) }));
+      return;
+    }
+    await updateOwnStudentProfile(coachId, studentId, patch);
+  }, [mode, coachId]);
+
+  const actions = useMemo(() => ({
+    upsert, remove, updateCoach, reset, uploadFile, createInvite, mercadoPagoLink,
+    uploadLibraryVideo, uploadProfilePhoto, deleteFile, connectMercadoPago, disconnectMP, updateOwnProfile
+  }), [upsert, remove, updateCoach, reset, uploadFile, createInvite, mercadoPagoLink,
+    uploadLibraryVideo, uploadProfilePhoto, deleteFile, connectMercadoPago, disconnectMP, updateOwnProfile]);
 
   const auth = useMemo(() => ({
     signIn, signOut, signUpCoach, signUpStudent, resetPassword,

@@ -6,7 +6,7 @@ import { useEscape } from '../hooks/useEscape';
 const input = 'w-full px-2.5 py-2 rounded-lg bg-slate-950 border border-slate-800 text-white text-xs focus:outline-none focus:border-emerald-500';
 const iconBtn = 'p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 disabled:opacity-30';
 
-const blankExercise = () => ({ id: newId('e'), name: '', setsReps: '3x10', defaultWeight: '', videoId: '' });
+const blankExercise = () => ({ id: newId('e'), name: '', setsReps: '3x10', defaultWeight: '', rest: '', videoId: '', notes: '' });
 const blankBlock = (n) => ({ id: newId('b'), title: `Bloque ${n}`, rounds: 3, exercises: [blankExercise()] });
 const blankDay = (n) => ({ id: newId('day'), name: ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'][n - 1] || `Día ${n}`, focus: '', blocks: [blankBlock(1)] });
 
@@ -113,6 +113,7 @@ export default function RoutineEditor({ kind = 'meso', initial, videoLibrary = [
                     <div className="grid sm:grid-cols-2 gap-2 text-[11px] text-slate-400">
                       <label>Nombre del día<input className={`${input} mt-1`} value={day.name} onChange={(e) => updDay(di, { name: e.target.value })} /></label>
                       <label>Enfoque del día<input className={`${input} mt-1`} value={day.focus} onChange={(e) => updDay(di, { focus: e.target.value })} placeholder="Ej: Cadena posterior" /></label>
+                      <label className="sm:col-span-2">Indicaciones del día (opcional)<input className={`${input} mt-1`} value={day.notes || ''} onChange={(e) => updDay(di, { notes: e.target.value })} placeholder="Ej: entrada en calor 10 min de bici" /></label>
                     </div>
 
                     {day.blocks.map((block, bi) => (
@@ -129,7 +130,7 @@ export default function RoutineEditor({ kind = 'meso', initial, videoLibrary = [
                         </div>
 
                         {block.exercises.map((ex, ei) => (
-                          <div key={ex.id} className="grid grid-cols-12 gap-1.5 items-center">
+                          <div key={ex.id} className="grid grid-cols-12 gap-1.5 items-center p-2 rounded-lg bg-slate-900/60 border border-slate-800">
                             <input className={`${input} col-span-12 sm:col-span-4`} value={ex.name} onChange={(e) => updEx(di, bi, ei, { name: e.target.value })} placeholder="Ejercicio" aria-label="Nombre del ejercicio" />
                             <input className={`${input} col-span-4 sm:col-span-2`} value={ex.setsReps} onChange={(e) => updEx(di, bi, ei, { setsReps: e.target.value })} placeholder="3x10" aria-label="Series y repeticiones" />
                             <input className={`${input} col-span-3 sm:col-span-2`} value={ex.defaultWeight} onChange={(e) => updEx(di, bi, ei, { defaultWeight: e.target.value })} placeholder="40 kg" aria-label="Carga sugerida" />
@@ -139,6 +140,8 @@ export default function RoutineEditor({ kind = 'meso', initial, videoLibrary = [
                             </select>
                             <button type="button" className={`${iconBtn} col-span-1 justify-self-end`} disabled={block.exercises.length === 1}
                               onClick={() => updBlock(di, bi, { exercises: block.exercises.filter((_, i) => i !== ei) })} aria-label="Eliminar ejercicio"><Trash2 className="w-3.5 h-3.5" /></button>
+                            <input className={`${input} col-span-4 sm:col-span-3`} value={ex.rest || ''} onChange={(e) => updEx(di, bi, ei, { rest: e.target.value })} placeholder="Descanso: 90s" aria-label="Descanso" />
+                            <input className={`${input} col-span-8 sm:col-span-9`} value={ex.notes || ''} onChange={(e) => updEx(di, bi, ei, { notes: e.target.value })} placeholder="Nota para el alumno (opcional): tempo, técnica, variante…" aria-label="Nota del ejercicio" />
                           </div>
                         ))}
                         <button type="button" onClick={() => updBlock(di, bi, { exercises: [...block.exercises, blankExercise()] })}

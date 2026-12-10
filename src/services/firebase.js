@@ -155,6 +155,10 @@ export async function signUpStudent({ email, password, code }) {
       email: email.trim(), createdAt: f.serverTimestamp()
     });
     await batch.commit();
+    // Vincula la ficha del alumno con su cuenta (el profe ve "Cuenta activa" en Usuarios).
+    await f.updateDoc(f.doc(f.db, 'coaches', data.coachId, 'students', data.studentId), {
+      linkedUid: cred.user.uid, accountEmail: email.trim(), linkedAt: new Date().toISOString()
+    }).catch((e) => console.warn('No se pudo vincular la ficha', e));
     return cred.user;
   } catch (e) {
     await cred.user.delete().catch(() => {});
@@ -204,24 +208,46 @@ export async function subscribeState(profile, onState, onError) {
     parts.coach = s.exists() ? s.data() : null; mark('coach');
   }, err('coach')));
 
+  // Contenido que el alumno bloqueado por cuota impaga no puede leer (las reglas lo rechazan):
+  // se escucha solo mientras está habilitado y se vuelve a escuchar cuando paga.
+  const GATED = ['mesocycles', 'videoLibrary'];
+  const gatedUnsubs = {};
+  let lastBlocked = null;
+  const listen = (col) => {
+    const ref = f.collection(f.db, 'coaches', coachId, col);
+    const q = role === 'student' && STUDENT_SCOPED.includes(col)
+      ? f.query(ref, f.where('studentId', '==', studentId))
+      : ref;
+    return f.onSnapshot(q, s => {
+      parts[col] = s.docs.map(stripMeta); mark(col);
+    }, err(col));
+  };
+  const setGated = (blocked) => {
+    if (blocked === lastBlocked) return;
+    lastBlocked = blocked;
+    GATED.forEach(col => {
+      gatedUnsubs[col]?.();
+      delete gatedUnsubs[col];
+      if (blocked) { parts[col] = []; mark(col); emit(); } else { gatedUnsubs[col] = listen(col); }
+    });
+  };
+
   COLLECTIONS.forEach(col => {
     const ref = f.collection(f.db, 'coaches', coachId, col);
     if (role === 'student' && col === 'students') {
       unsubs.push(f.onSnapshot(f.doc(ref, studentId), s => {
-        parts.students = s.exists() ? [stripMeta(s)] : []; mark(col);
+        parts.students = s.exists() ? [stripMeta(s)] : [];
+        setGated(Boolean(s.exists() && s.data().blocked));
+        mark(col);
       }, err(col)));
       return;
     }
     if (role === 'student' && col === 'routineTemplates') { mark(col); return; }
-    const q = role === 'student' && STUDENT_SCOPED.includes(col)
-      ? f.query(ref, f.where('studentId', '==', studentId))
-      : ref;
-    unsubs.push(f.onSnapshot(q, s => {
-      parts[col] = s.docs.map(stripMeta); mark(col);
-    }, err(col)));
+    if (role === 'student' && GATED.includes(col)) return; // los maneja setGated
+    unsubs.push(listen(col));
   });
 
-  return () => unsubs.forEach(u => u());
+  return () => { unsubs.forEach(u => u()); Object.values(gatedUnsubs).forEach(u => u()); };
 }
 
 export async function upsertDocs(coachId, col, docs) {
@@ -247,10 +273,8 @@ export async function updateCoachDoc(coachId, patch) {
 
 // ---------------------------------------------------------------- Archivos
 
-export async function uploadStudentFile(coachId, studentId, kind, file, onProgress) {
+async function uploadTo(path, file, onProgress) {
   const f = await loadFirebase();
-  const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-60);
-  const path = `coaches/${coachId}/students/${studentId}/${kind}/${Date.now()}-${safe}`;
   const ref = f.ref(f.storage, path);
   const task = f.uploadBytesResumable(ref, file, { contentType: file.type });
   await new Promise((resolve, reject) => {
@@ -263,6 +287,29 @@ export async function uploadStudentFile(coachId, studentId, kind, file, onProgre
   return { url, path };
 }
 
+const safeName = (name) => name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-60);
+
+export function uploadStudentFile(coachId, studentId, kind, file, onProgress) {
+  return uploadTo(`coaches/${coachId}/students/${studentId}/${kind}/${Date.now()}-${safeName(file.name)}`, file, onProgress);
+}
+
+// Videos propios de la videoteca (y su miniatura).
+export function uploadLibraryFile(coachId, file, onProgress) {
+  return uploadTo(`coaches/${coachId}/library/${Date.now()}-${safeName(file.name)}`, file, onProgress);
+}
+
+export function uploadCoachPhoto(coachId, file, onProgress) {
+  return uploadTo(`coaches/${coachId}/profile/${Date.now()}-${safeName(file.name)}`, file, onProgress);
+}
+
+export async function deleteStorageFile(path) {
+  if (!path) return;
+  const f = await loadFirebase();
+  await f.deleteObject(f.ref(f.storage, path)).catch((e) => {
+    if (e?.code !== 'storage/object-not-found') throw e;
+  });
+}
+
 // ---------------------------------------------------------------- Mercado Pago
 
 export async function createMercadoPagoLink(paymentId) {
@@ -270,4 +317,22 @@ export async function createMercadoPagoLink(paymentId) {
   const call = f.httpsCallable(f.functions, 'createPaymentLink');
   const res = await call({ paymentId });
   return res.data; // { initPoint }
+}
+
+// Botón "Conectar Mercado Pago": devuelve el link de autorización de Mercado Pago.
+export async function startMercadoPagoConnect() {
+  const f = await loadFirebase();
+  const res = await f.httpsCallable(f.functions, 'mpConnectStart')({});
+  return res.data; // { url }
+}
+
+export async function disconnectMercadoPago() {
+  const f = await loadFirebase();
+  await f.httpsCallable(f.functions, 'mpDisconnect')({});
+}
+
+// Datos que el alumno puede editar de su propia ficha.
+export async function updateOwnStudentProfile(coachId, studentId, patch) {
+  const f = await loadFirebase();
+  await f.updateDoc(f.doc(f.db, 'coaches', coachId, 'students', studentId), patch);
 }

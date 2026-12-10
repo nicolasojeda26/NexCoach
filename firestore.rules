@@ -13,8 +13,17 @@ service cloud.firestore {
     function hasProfile() { return signedIn() && exists(userPath()); }
     function profile() { return get(userPath()).data; }
     function isCoach(coachId) { return signedIn() && request.auth.uid == coachId; }
-    function isStudentOf(coachId) { return hasProfile() && profile().role == 'student' && profile().coachId == coachId; }
     function myStudentId() { return profile().studentId; }
+    function myStudentDoc(coachId) {
+      return get(/databases/$(database)/documents/coaches/$(coachId)/students/$(myStudentId())).data;
+    }
+    // Alumno vinculado a este profe y con la cuenta activa (el profe puede desactivarla).
+    function isStudentOf(coachId) {
+      return hasProfile() && profile().role == 'student' && profile().coachId == coachId
+        && myStudentDoc(coachId).get('accountDisabled', false) != true;
+    }
+    // Sin bloqueo por cuota impaga (campo "blocked" que mantienen el profe y el servidor).
+    function hasAccess(coachId) { return myStudentDoc(coachId).get('blocked', false) != true; }
     function readsOwn(coachId) { return isStudentOf(coachId) && resource.data.studentId == myStudentId(); }
     function writesOwn(coachId) { return isStudentOf(coachId) && request.resource.data.studentId == myStudentId(); }
     function invitePath(code) { return /databases/$(database)/documents/invites/$(code); }
@@ -49,6 +58,14 @@ service cloud.firestore {
       allow delete: if signedIn() && resource.data.coachId == request.auth.uid;
     }
 
+    // Tokens de Mercado Pago y estados de OAuth: solo el servidor (Cloud Functions) los lee y escribe.
+    match /coachSecrets/{coachId} {
+      allow read, write: if false;
+    }
+    match /mpOAuthStates/{state} {
+      allow read, write: if false;
+    }
+
     match /coaches/{coachId} {
       // Datos del profe (nombre, alias, CBU): los alumnos los necesitan para pagar.
       allow read: if isCoach(coachId) || isStudentOf(coachId);
@@ -58,6 +75,11 @@ service cloud.firestore {
       match /students/{sid} {
         allow read: if isCoach(coachId) || (isStudentOf(coachId) && sid == myStudentId());
         allow write: if isCoach(coachId);
+        // El alumno edita solo sus datos de contacto y se vincula a su ficha (nunca su plan, cuota ni bloqueo).
+        allow update: if isStudentOf(coachId) && sid == myStudentId()
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['phone', 'avatar', 'emergencyContact', 'personalNotes', 'linkedUid', 'accountEmail', 'linkedAt'])
+          && request.resource.data.get('linkedUid', request.auth.uid) == request.auth.uid;
       }
 
       // Compartido con todos sus alumnos
@@ -66,7 +88,7 @@ service cloud.firestore {
         allow write: if isCoach(coachId);
       }
       match /videoLibrary/{id} {
-        allow read: if isCoach(coachId) || isStudentOf(coachId);
+        allow read: if isCoach(coachId) || (isStudentOf(coachId) && hasAccess(coachId));
         allow write: if isCoach(coachId);
       }
 
@@ -81,7 +103,7 @@ service cloud.firestore {
         allow write: if isCoach(coachId);
       }
       match /mesocycles/{id} {
-        allow read: if isCoach(coachId) || readsOwn(coachId);
+        allow read: if isCoach(coachId) || (readsOwn(coachId) && hasAccess(coachId));
         allow write: if isCoach(coachId);
       }
       match /anthropometry/{id} {
@@ -100,14 +122,14 @@ service cloud.firestore {
       // El alumno registra sus sesiones (no las puede borrar ni editar después)
       match /workoutLogs/{id} {
         allow read: if isCoach(coachId) || readsOwn(coachId);
-        allow create: if isCoach(coachId) || writesOwn(coachId);
+        allow create: if isCoach(coachId) || (writesOwn(coachId) && hasAccess(coachId));
         allow update, delete: if isCoach(coachId);
       }
 
       // El alumno envía videos; la calificación y la devolución las pone el profe
       match /techniqueSubmissions/{id} {
         allow read: if isCoach(coachId) || readsOwn(coachId);
-        allow create: if isCoach(coachId) || (writesOwn(coachId)
+        allow create: if isCoach(coachId) || (writesOwn(coachId) && hasAccess(coachId)
           && request.resource.data.status == 'pending'
           && request.resource.data.rating == null
           && request.resource.data.coachFeedback == null);
@@ -118,7 +140,7 @@ service cloud.firestore {
       match /habits/{sid} {
         allow read: if isCoach(coachId) || readsOwn(coachId);
         allow write: if isCoach(coachId)
-          || (isStudentOf(coachId) && sid == myStudentId() && request.resource.data.studentId == sid);
+          || (isStudentOf(coachId) && hasAccess(coachId) && sid == myStudentId() && request.resource.data.studentId == sid);
       }
     }
   }

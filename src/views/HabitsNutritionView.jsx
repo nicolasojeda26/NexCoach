@@ -2,6 +2,7 @@ import React, { useState, useRef } from 'react';
 import { emptyHabits } from '../domain/model';
 import { weeklyCompliance } from '../domain/habits';
 import { todayISO, formatDate } from '../utils/helpers';
+import { useEscape } from '../hooks/useEscape';
 import {
   Droplets,
   Utensils,
@@ -14,7 +15,10 @@ import {
   Camera,
   Flame,
   Sparkles,
-  Award
+  Award,
+  Edit2,
+  Trash2,
+  X
 } from 'lucide-react';
 
 export default function HabitsNutritionView({ appState, currentRole, onUpdateHabits, uploadFile, notify }) {
@@ -30,6 +34,7 @@ export default function HabitsNutritionView({ appState, currentRole, onUpdateHab
   const weekly = weeklyCompliance(habits);
 
   const [stepsInput, setStepsInput] = useState('');
+  const [goalsOpen, setGoalsOpen] = useState(false);
   const [mealTitle, setMealTitle] = useState('');
   const [uploading, setUploading] = useState(null); // % de subida
   const fileRef = useRef(null);
@@ -106,7 +111,17 @@ export default function HabitsNutritionView({ appState, currentRole, onUpdateHab
               : 'Registra tu agua, proteína, pasos y descanso para maximizar tus resultados.'}
           </p>
         </div>
+        {!isStudent && appState.activeStudent && (
+          <button onClick={() => setGoalsOpen(true)} className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl btn-volt text-xs font-black self-start">
+            <Edit2 className="w-3.5 h-3.5" aria-hidden="true" />Editar metas y checklist
+          </button>
+        )}
       </div>
+      {goalsOpen && (
+        <GoalsModal habits={habits} studentName={appState.activeStudent?.name}
+          onSave={(patch) => { onUpdateHabits?.(patch); setGoalsOpen(false); notify?.('Metas actualizadas'); }}
+          onClose={() => setGoalsOpen(false)} />
+      )}
 
       {/* Main Pillars Grid */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
@@ -314,18 +329,71 @@ export default function HabitsNutritionView({ appState, currentRole, onUpdateHab
                     <Utensils className="w-5 h-5 text-amber-400" aria-hidden="true" />
                   </div>
                 )}
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 flex-wrap">
                     <strong className="text-xs text-white">{meal.title}</strong>
                     <span className="text-[10px] text-slate-500">{formatDate(meal.date)} • {meal.time}</span>
                   </div>
                   {meal.desc && <p className="text-[11px] text-slate-400 mt-0.5 leading-snug">{meal.desc}</p>}
                 </div>
+                <button onClick={() => { if (window.confirm('¿Borrar esta foto del diario?')) onUpdateHabits?.({ meals: (habits.meals || []).filter(m => m.id !== meal.id) }); }}
+                  aria-label={`Borrar ${meal.title}`} className="p-1.5 rounded-lg text-slate-500 hover:text-rose-400 shrink-0"><Trash2 className="w-3.5 h-3.5" /></button>
               </div>
             ))}
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+// Metas diarias y checklist que el profe define para cada alumno.
+function GoalsModal({ habits, studentName, onSave, onClose }) {
+  const [t, setT] = useState({
+    waterTarget: habits.waterTarget, proteinTarget: habits.proteinTarget,
+    stepsTarget: habits.stepsTarget, sleepTarget: habits.sleepTarget
+  });
+  const [items, setItems] = useState((habits.checklistItems || []).map(i => ({ ...i })));
+  useEscape(true, onClose);
+  const inputCls = 'w-full p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white text-sm font-mono focus:outline-none focus:border-emerald-500';
+  const submit = (e) => {
+    e.preventDefault();
+    const clean = items.map(i => ({ ...i, label: i.label.trim() })).filter(i => i.label);
+    onSave({
+      waterTarget: Math.max(0.5, Number(t.waterTarget) || 3), proteinTarget: Math.max(10, Number(t.proteinTarget) || 120),
+      stepsTarget: Math.max(1000, Number(t.stepsTarget) || 10000), sleepTarget: Math.max(4, Number(t.sleepTarget) || 8),
+      checklistItems: clean
+    });
+  };
+  return (
+    <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 bg-black/80 backdrop-blur-sm overflow-y-auto" role="dialog" aria-modal="true" aria-label="Metas de hábitos">
+      <form onSubmit={submit} className="bg-slate-900 border border-slate-700 w-full max-w-lg rounded-2xl p-5 space-y-4 my-auto">
+        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+          <h3 className="text-base font-black text-white">Metas de {studentName}</h3>
+          <button type="button" onClick={onClose} aria-label="Cerrar" className="p-1.5 text-slate-400 hover:text-white"><X className="w-4 h-4" /></button>
+        </div>
+        <div className="grid grid-cols-2 gap-3 text-xs text-slate-300 font-semibold">
+          <label>Agua (litros/día)<input type="number" step="0.25" min="0.5" className={`${inputCls} mt-1`} value={t.waterTarget} onChange={(e) => setT({ ...t, waterTarget: e.target.value })} /></label>
+          <label>Proteína (g/día)<input type="number" step="5" min="10" className={`${inputCls} mt-1`} value={t.proteinTarget} onChange={(e) => setT({ ...t, proteinTarget: e.target.value })} /></label>
+          <label>Pasos por día<input type="number" step="500" min="1000" className={`${inputCls} mt-1`} value={t.stepsTarget} onChange={(e) => setT({ ...t, stepsTarget: e.target.value })} /></label>
+          <label>Sueño (horas)<input type="number" step="0.5" min="4" className={`${inputCls} mt-1`} value={t.sleepTarget} onChange={(e) => setT({ ...t, sleepTarget: e.target.value })} /></label>
+        </div>
+        <div className="space-y-2">
+          <span className="text-xs text-slate-300 font-semibold block">Checklist diario</span>
+          {items.map((it, i) => (
+            <div key={it.id} className="flex gap-2">
+              <input className="flex-1 p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white text-sm focus:outline-none focus:border-emerald-500"
+                value={it.label} onChange={(e) => setItems(items.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} aria-label={`Hábito ${i + 1}`} />
+              <button type="button" onClick={() => setItems(items.filter((_, j) => j !== i))} aria-label="Quitar hábito" className="p-2 text-slate-400 hover:text-rose-400"><Trash2 className="w-4 h-4" /></button>
+            </div>
+          ))}
+          <button type="button" onClick={() => setItems([...items, { id: `h-${Date.now()}`, label: '' }])} className="text-xs font-bold text-emerald-400">+ Agregar hábito</button>
+        </div>
+        <div className="flex justify-end gap-2 border-t border-slate-800 pt-3">
+          <button type="button" onClick={onClose} className="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-semibold">Cancelar</button>
+          <button type="submit" className="btn-volt px-5 py-2 rounded-xl text-xs font-black">Guardar metas</button>
+        </div>
+      </form>
     </div>
   );
 }

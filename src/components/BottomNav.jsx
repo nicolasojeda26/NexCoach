@@ -15,7 +15,10 @@ import {
   Droplets,
   Layers,
   Printer,
-  Award
+  Award,
+  Settings,
+  ShieldCheck,
+  UserCircle2
 } from 'lucide-react';
 
 export default function BottomNav({ currentTab, setCurrentTab, currentRole, appState, onOpenReport, onOpenBadges }) {
@@ -59,13 +62,16 @@ export default function BottomNav({ currentTab, setCurrentTab, currentRole, appS
     { id: 'habits', label: 'Hábitos & Nutrición', icon: Droplets },
     { id: 'anthropometry', label: 'Medidas Corporales', icon: Ruler },
     { id: 'strength', label: 'Fuerza & Kilos Movidos', icon: TrendingUp },
-    { id: 'videos', label: 'Videoteca de Técnica', icon: Video }
+    { id: 'videos', label: 'Videoteca de Técnica', icon: Video },
+    { id: 'users', label: 'Usuarios y Accesos', icon: ShieldCheck },
+    { id: 'settings', label: 'Configuración', icon: Settings }
   ] : [
     { id: 'dashboard', label: 'Resumen General', icon: LayoutDashboard },
     { id: 'feedback', label: 'Corrección de Video', icon: MessageSquare },
     { id: 'anthropometry', label: 'Mis Medidas', icon: Ruler },
     { id: 'strength', label: 'Fuerza & RMs', icon: TrendingUp },
-    { id: 'videos', label: 'Videoteca de Técnica', icon: Video }
+    { id: 'videos', label: 'Videoteca de Técnica', icon: Video },
+    { id: 'profile', label: 'Mi Perfil', icon: UserCircle2 }
   ];
 
   return (

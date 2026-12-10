@@ -28,7 +28,13 @@ export const DEFAULT_COACH = {
   currencySymbol: '$',
   mpCheckoutLink: '',
   mpEnabled: false,
-  billingDay: 10
+  mpConnected: null, // { userId, nickname, email, connectedAt } cuando el profe vinculó su cuenta
+  billingDay: 10,
+  // Bloqueo automático del alumno que no paga
+  blockUnpaid: true,
+  graceDays: 5,
+  photoUrl: null,
+  bio: ''
 };
 
 export const DEFAULT_CHECKLIST = [

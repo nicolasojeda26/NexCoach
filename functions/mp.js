@@ -72,4 +72,73 @@ async function mpFetch(path, token, options = {}) {
   return body;
 }
 
-module.exports = { parseExternalReference, isValidSignature, buildPreference, argentinaDate, mpFetch };
+// ---------------------------------------------------------------- OAuth (vincular la cuenta del profe)
+const AUTH_HOST = 'https://auth.mercadopago.com';
+
+const base64url = (buf) => buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+// PKCE (S256): verifier aleatorio de 64 caracteres y su challenge.
+function createPkce() {
+  const verifier = base64url(crypto.randomBytes(48));
+  const challenge = base64url(crypto.createHash('sha256').update(verifier).digest());
+  return { verifier, challenge };
+}
+
+function buildAuthUrl({ clientId, redirectUri, state, challenge }) {
+  const q = new URLSearchParams({
+    client_id: clientId,
+    response_type: 'code',
+    platform_id: 'mp',
+    state,
+    redirect_uri: redirectUri
+  });
+  if (challenge) {
+    q.set('code_challenge', challenge);
+    q.set('code_challenge_method', 'S256');
+  }
+  return `${AUTH_HOST}/authorization?${q.toString()}`;
+}
+
+async function oauthToken(body) {
+  const res = await fetch(`${MP_API}/oauth/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(body)
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.access_token) {
+    const err = new Error(`Mercado Pago OAuth ${res.status}: ${data.message || data.error || 'error'}`);
+    err.status = res.status;
+    throw err;
+  }
+  return data; // { access_token, refresh_token, expires_in, user_id, public_key?, live_mode }
+}
+
+const exchangeCode = ({ clientId, clientSecret, code, redirectUri, verifier }) => oauthToken({
+  client_id: clientId, client_secret: clientSecret, grant_type: 'authorization_code', code, redirect_uri: redirectUri,
+  ...(verifier ? { code_verifier: verifier } : {})
+});
+
+const refreshAccessToken = ({ clientId, clientSecret, refreshToken }) => oauthToken({
+  client_id: clientId, client_secret: clientSecret, grant_type: 'refresh_token', refresh_token: refreshToken
+});
+
+// Datos a guardar a partir de la respuesta de /oauth/token.
+function tokenRecord(data, now = Date.now()) {
+  return {
+    accessToken: data.access_token,
+    refreshToken: data.refresh_token || null,
+    expiresAt: now + (Number(data.expires_in) || 15552000) * 1000,
+    mpUserId: data.user_id != null ? String(data.user_id) : null,
+    publicKey: data.public_key || null,
+    liveMode: data.live_mode !== false
+  };
+}
+
+// Renovar si vence en menos de 30 días (el token dura 180).
+const needsRefresh = (rec, now = Date.now()) => !rec?.expiresAt || rec.expiresAt - now < 30 * 864e5;
+
+module.exports = {
+  parseExternalReference, isValidSignature, buildPreference, argentinaDate, mpFetch,
+  createPkce, buildAuthUrl, exchangeCode, refreshAccessToken, tokenRecord, needsRefresh
+};

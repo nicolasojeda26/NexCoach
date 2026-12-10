@@ -19,14 +19,17 @@ import {
   ExternalLink,
   MessageCircle,
   ShieldCheck,
-  Zap
+  Zap,
+  Edit2
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import Avatar from '../components/Avatar';
+import EditRecordModal from '../components/EditRecordModal';
 import { useEscape } from '../hooks/useEscape';
 import { latestPeriod, periodsList, monthLabel, todayISO, formatDate, copyToClipboard } from '../utils/helpers';
 
-export default function PaymentsView({ appState, onUpdatePayment, onAddPayment, onUpdateCoachInfo, currentRole, mode, mercadoPagoLink, notify }) {
+export default function PaymentsView({ appState, onUpdatePayment, onAddPayment, onDeletePayment, onUpdateCoachInfo, currentRole, mode, mercadoPagoLink, notify }) {
+  const [editingPayment, setEditingPayment] = useState(null);
   const [mpBusy, setMpBusy] = useState(false);
   const [mpError, setMpError] = useState(null);
   const realMP = mode === 'cloud' && appState.coach.mpEnabled;
@@ -237,7 +240,7 @@ export default function PaymentsView({ appState, onUpdatePayment, onAddPayment, 
     .sort((a, b) => (b.dueDate || '').localeCompare(a.dueDate || ''));
   const latestStudentPayment = studentPayments[0];
   // Cuota a pagar: la más vieja que siga impaga (si no hay, está al día).
-  const studentDuePayment = [...studentPayments].reverse().find(p => p.status !== 'paid') || null;
+  const studentDuePayment = [...studentPayments].reverse().find(p => p.status !== 'paid' && p.status !== 'waived') || null;
   const studentStatusUI = {
     paid: { label: 'Al día', cls: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40' },
     pending: { label: 'Pendiente', cls: 'bg-amber-500/20 text-amber-400 border-amber-500/40' },
@@ -251,6 +254,21 @@ export default function PaymentsView({ appState, onUpdatePayment, onAddPayment, 
       {/* ============================================================== */}
       {currentRole === 'student' ? (
         <div className="space-y-5">
+          {appState.activeAccess?.blocked && (
+            <div role="alert" className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-100 text-sm">
+              <strong className="block">Tu acceso a la app está pausado.</strong>
+              <span className="text-xs text-rose-200/80">
+                {appState.activeAccess.reason === 'unpaid'
+                  ? 'Pagá la cuota pendiente y se habilita todo de nuevo automáticamente (con Mercado Pago es al instante; por transferencia, cuando el profe la confirme).'
+                  : 'Tu profe pausó tu acceso. Escribile para resolverlo.'}
+              </span>
+            </div>
+          )}
+          {!appState.activeAccess?.blocked && appState.activeAccess?.reason === 'ok' && appState.activeAccess?.payment && appState.activeAccess.daysOverdue >= 0 && (
+            <div role="status" className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-100 text-xs">
+              Tu cuota venció. Si no se paga, el acceso se pausa el <strong>{formatDate(appState.activeAccess.blockOn)}</strong>.
+            </div>
+          )}
           <div className="p-5 sm:p-6 rounded-3xl bg-gradient-to-r from-emerald-950/90 via-slate-900 to-slate-900 border border-emerald-500/30 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-bold text-emerald-400 uppercase tracking-wider">
@@ -361,7 +379,7 @@ export default function PaymentsView({ appState, onUpdatePayment, onAddPayment, 
                   <div className="text-right">
                     <span className={`font-black text-sm block ${pay.status === 'paid' ? 'text-emerald-400' : pay.status === 'overdue' ? 'text-rose-400' : 'text-amber-400'}`}>${pay.amount.toLocaleString('es-AR')}</span>
                     <span className="text-[10px] text-slate-500">
-                      {pay.status === 'paid' ? 'Pago verificado' : pay.status === 'overdue' ? 'Vencida' : 'Pendiente'}
+                      {pay.status === 'paid' ? 'Pago verificado' : pay.status === 'waived' ? 'Bonificada' : pay.status === 'overdue' ? 'Vencida' : 'Pendiente'}
                     </span>
                   </div>
                 </div>
@@ -523,6 +541,16 @@ export default function PaymentsView({ appState, onUpdatePayment, onAddPayment, 
                             Vencido
                           </span>
                         )}
+                        {p.status === 'waived' && (
+                          <span className="px-2 py-0.2 rounded-full bg-sky-500/15 text-sky-300 text-[10px] font-black border border-sky-500/30">
+                            Bonificada
+                          </span>
+                        )}
+                        {appState.students.find(st => st.id === p.studentId)?.access?.blocked && (
+                          <span className="px-2 py-0.2 rounded-full bg-rose-500/15 text-rose-300 text-[10px] font-black border border-rose-500/30">
+                            Bloqueado
+                          </span>
+                        )}
                       </div>
                       <div className="flex items-center gap-2 text-[11px] text-slate-400 mt-0.5">
                         <span>{p.monthPeriod}</span>
@@ -554,7 +582,7 @@ export default function PaymentsView({ appState, onUpdatePayment, onAddPayment, 
                       </button>
 
                       {/* Marcar Pagado Button */}
-                      {p.status !== 'paid' ? (
+                      {p.status !== 'paid' && p.status !== 'waived' ? (
                         <button
                           onClick={() => {
                             setSelectedPaymentForAction(p);
@@ -573,6 +601,8 @@ export default function PaymentsView({ appState, onUpdatePayment, onAddPayment, 
                           Recibo
                         </button>
                       )}
+                      <button onClick={() => setEditingPayment(p)} aria-label={`Editar cuota de ${p.studentName} ${p.monthPeriod}`}
+                        className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800"><Edit2 className="w-3.5 h-3.5" /></button>
                     </div>
                   </div>
                 </div>
@@ -888,6 +918,31 @@ export default function PaymentsView({ appState, onUpdatePayment, onAddPayment, 
             )}
           </div>
         </div>
+      )}
+      {editingPayment && (
+        <EditRecordModal
+          title={`Cuota de ${editingPayment.studentName} • ${editingPayment.monthPeriod}`}
+          initial={{ ...editingPayment, status: editingPayment.status === 'overdue' ? 'pending' : editingPayment.status, paidDate: editingPayment.paidDate || '' }}
+          fields={[
+            { key: 'monthPeriod', label: 'Período', required: true, placeholder: 'Diciembre 2026' },
+            { key: 'amount', label: 'Monto ($)', type: 'number', min: 0, step: 1, required: true },
+            { key: 'dueDate', label: 'Vencimiento', type: 'date', required: true },
+            { key: 'status', label: 'Estado', type: 'select', options: [
+              { value: 'pending', label: 'Pendiente' }, { value: 'paid', label: 'Pagada' }, { value: 'waived', label: 'Bonificada (no se cobra)' }
+            ] },
+            { key: 'paidDate', label: 'Fecha de pago', type: 'date', help: 'Solo si está pagada' },
+            { key: 'method', label: 'Medio de pago', type: 'select', options: ['Transferencia Bancaria', 'Mercado Pago', 'Efectivo', 'Otro'].map(v => ({ value: v, label: v })) },
+            { key: 'notes', label: 'Notas', type: 'textarea' }
+          ]}
+          onSave={(v) => {
+            if (v.status === 'paid' && !v.paidDate) v.paidDate = todayISO();
+            if (v.status !== 'paid') v.paidDate = null;
+            return onUpdatePayment({ ...editingPayment, ...v, status: v.status });
+          }}
+          onDelete={() => onDeletePayment(editingPayment.id)}
+          deleteConfirm={`¿Eliminar la cuota de ${editingPayment.studentName} (${editingPayment.monthPeriod})? Si es la del mes en curso, se vuelve a generar sola.`}
+          onClose={() => setEditingPayment(null)}
+        />
       )}
     </div>
   );

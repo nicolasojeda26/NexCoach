@@ -31,3 +31,35 @@ export function fileToDataURL(file) {
 }
 
 export const MAX_VIDEO_MB = 50;
+
+// Miniatura (JPG) de un video del celular, tomada del primer segundo. null si el navegador no puede.
+export function videoThumbnail(file, { atSecond = 1, maxSide = 640 } = {}) {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement('video');
+    let done = false;
+    const finish = (result) => { if (done) return; done = true; URL.revokeObjectURL(url); resolve(result); };
+    const timer = setTimeout(() => finish(null), 8000);
+    video.preload = 'metadata';
+    video.muted = true;
+    video.playsInline = true;
+    video.src = url;
+    video.onloadedmetadata = () => {
+      video.currentTime = Math.min(atSecond, Math.max(0, (video.duration || 1) / 2));
+    };
+    video.onseeked = () => {
+      try {
+        const scale = Math.min(1, maxSide / Math.max(video.videoWidth, video.videoHeight));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(video.videoWidth * scale);
+        canvas.height = Math.round(video.videoHeight * scale);
+        canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob((blob) => {
+          clearTimeout(timer);
+          finish(blob ? { file: new File([blob], 'miniatura.jpg', { type: 'image/jpeg' }), duration: video.duration } : null);
+        }, 'image/jpeg', 0.75);
+      } catch (e) { clearTimeout(timer); finish(null); }
+    };
+    video.onerror = () => { clearTimeout(timer); finish(null); };
+  });
+}

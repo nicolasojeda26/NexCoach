@@ -1,32 +1,226 @@
-// Cloud Functions de NexCoach: cobro de cuotas con Mercado Pago.
+// Cloud Functions de NexCoach.
 //
-// createPaymentLink (callable): genera el link de pago de una cuota puntual.
-// mpWebhook (HTTP): Mercado Pago avisa cada pago; si está aprobado, la cuota se marca pagada sola.
+// Mercado Pago (cada profe conecta SU cuenta con el botón "Conectar Mercado Pago"):
+//   mpConnectStart  (callable) → devuelve el link de autorización de Mercado Pago
+//   mpOAuthCallback (HTTP)     → Mercado Pago vuelve acá con el código; se guardan los tokens del profe
+//   mpDisconnect    (callable) → desvincula la cuenta
+//   createPaymentLink (callable) → link de pago de una cuota, cobrado en la cuenta del profe
+//   mpWebhook (HTTP)           → aviso de pago; si está aprobado, la cuota se marca pagada sola
+//
+// Cuotas y acceso del alumno:
+//   onPaymentWritten / onStudentWritten / onCoachWritten → recalculan si el alumno queda bloqueado
+//   dailyMaintenance (todos los días 03:00) → genera la cuota del mes, actualiza bloqueos y renueva tokens de MP
 //
 // Configuración (ver CONFIGURACION.md):
-//   firebase functions:secrets:set MP_ACCESS_TOKEN      -> Access Token de producción de la cuenta del profe
-//   firebase functions:secrets:set MP_WEBHOOK_SECRET    -> "Clave secreta" de Webhooks en Mercado Pago Developers
-//   functions/.env  -> APP_URL=https://tu-app.vercel.app   MP_COACH_ID=<uid del profe>
+//   functions/.env → APP_URL, MP_CLIENT_ID, MP_PKCE
+//   firebase functions:secrets:set MP_CLIENT_SECRET
+//   firebase functions:secrets:set MP_WEBHOOK_SECRET
+const crypto = require('crypto');
 const { onCall, onRequest, HttpsError } = require('firebase-functions/v2/https');
+const { onDocumentWritten } = require('firebase-functions/v2/firestore');
+const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { defineSecret, defineString } = require('firebase-functions/params');
 const logger = require('firebase-functions/logger');
 const { initializeApp } = require('firebase-admin/app');
 const { getFirestore, FieldValue } = require('firebase-admin/firestore');
-const { parseExternalReference, isValidSignature, buildPreference, argentinaDate, mpFetch } = require('./mp');
+const mp = require('./mp');
+const { computeAccess, missingMonthlyCharges } = require('./access');
 
 initializeApp();
 const db = getFirestore();
 
 const REGION = 'southamerica-east1';
-const MP_ACCESS_TOKEN = defineSecret('MP_ACCESS_TOKEN');
+const TZ = 'America/Argentina/Buenos_Aires';
+const MP_CLIENT_SECRET = defineSecret('MP_CLIENT_SECRET');
 const MP_WEBHOOK_SECRET = defineSecret('MP_WEBHOOK_SECRET');
 const APP_URL = defineString('APP_URL');
-// Uid del profe dueño de la cuenta de Mercado Pago (el token cobra a su nombre).
-const MP_COACH_ID = defineString('MP_COACH_ID', { default: '' });
+const MP_CLIENT_ID = defineString('MP_CLIENT_ID', { default: '' });
+const MP_PKCE = defineString('MP_PKCE', { default: 'true' });
 
-const webhookUrl = () => `https://${REGION}-${process.env.GCLOUD_PROJECT}.cloudfunctions.net/mpWebhook`;
+const fnUrl = (name) => `https://${REGION}-${process.env.GCLOUD_PROJECT}.cloudfunctions.net/${name}`;
+const appUrl = () => APP_URL.value().replace(/\/$/, '');
+const todayAR = () => mp.argentinaDate();
+const secretsRef = (coachId) => db.doc(`coachSecrets/${coachId}`);
 
-exports.createPaymentLink = onCall({ region: REGION, secrets: [MP_ACCESS_TOKEN] }, async (request) => {
+async function requireCoach(request) {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Iniciá sesión.');
+  const u = await db.doc(`users/${request.auth.uid}`).get();
+  if (!u.exists || u.data().role !== 'coach') throw new HttpsError('permission-denied', 'Solo el profe puede hacer esto.');
+  return u.data().coachId;
+}
+
+// Token de Mercado Pago del profe, renovándolo si está por vencer.
+async function getCoachToken(coachId) {
+  const ref = secretsRef(coachId);
+  const snap = await ref.get();
+  const rec = snap.exists ? snap.data().mp : null;
+  if (!rec?.accessToken) return null;
+  if (!mp.needsRefresh(rec) || !rec.refreshToken) return rec.accessToken;
+  try {
+    const data = await mp.refreshAccessToken({
+      clientId: MP_CLIENT_ID.value(), clientSecret: MP_CLIENT_SECRET.value(), refreshToken: rec.refreshToken
+    });
+    const next = { ...rec, ...mp.tokenRecord(data), connectedAt: rec.connectedAt };
+    await ref.set({ mp: next }, { merge: true });
+    return next.accessToken;
+  } catch (e) {
+    logger.error('No se pudo renovar el token de MP', { coachId, error: e.message });
+    // Si todavía no venció, se sigue usando.
+    return rec.expiresAt > Date.now() ? rec.accessToken : null;
+  }
+}
+
+// ---------------------------------------------------------------- Bloqueo por cuota impaga
+
+async function recomputeStudentAccess(coachId, studentId, coachData) {
+  const [coachSnap, studentSnap, paySnap] = await Promise.all([
+    coachData ? null : db.doc(`coaches/${coachId}`).get(),
+    db.doc(`coaches/${coachId}/students/${studentId}`).get(),
+    db.collection(`coaches/${coachId}/payments`).where('studentId', '==', studentId).get()
+  ]);
+  if (!studentSnap.exists) return;
+  const coach = coachData || (coachSnap.exists ? coachSnap.data() : {});
+  const student = { id: studentId, ...studentSnap.data() };
+  const access = computeAccess(student, paySnap.docs.map(d => d.data()), coach, todayAR());
+  if (Boolean(student.blocked) !== access.blocked || student.blockReason !== access.reason) {
+    await studentSnap.ref.set({ blocked: access.blocked, blockReason: access.reason }, { merge: true });
+  }
+}
+
+async function recomputeCoach(coachId) {
+  const coachSnap = await db.doc(`coaches/${coachId}`).get();
+  if (!coachSnap.exists) return;
+  const coach = coachSnap.data();
+  const [studentsSnap, paymentsSnap, plansSnap] = await Promise.all([
+    db.collection(`coaches/${coachId}/students`).get(),
+    db.collection(`coaches/${coachId}/payments`).get(),
+    db.collection(`coaches/${coachId}/plans`).get()
+  ]);
+  const students = studentsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+  const payments = paymentsSnap.docs.map(d => d.data());
+  const plans = plansSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+  const today = todayAR();
+
+  const batch = db.batch();
+  let writes = 0;
+  // Cuota del mes en curso (mismo ID que genera la app del profe).
+  missingMonthlyCharges({ students, payments, plans, coach }, today).forEach(p => {
+    batch.set(db.doc(`coaches/${coachId}/payments/${p.id}`), p, { merge: true });
+    payments.push(p);
+    writes += 1;
+  });
+  students.forEach(s => {
+    const access = computeAccess(s, payments, coach, today);
+    if (Boolean(s.blocked) !== access.blocked || s.blockReason !== access.reason) {
+      batch.set(db.doc(`coaches/${coachId}/students/${s.id}`), { blocked: access.blocked, blockReason: access.reason }, { merge: true });
+      writes += 1;
+    }
+  });
+  if (writes) await batch.commit();
+  return writes;
+}
+
+exports.onPaymentWritten = onDocumentWritten({ region: REGION, document: 'coaches/{coachId}/payments/{paymentId}' }, async (event) => {
+  const after = event.data?.after?.data();
+  const before = event.data?.before?.data();
+  const studentId = after?.studentId || before?.studentId;
+  if (studentId) await recomputeStudentAccess(event.params.coachId, studentId);
+});
+
+exports.onStudentWritten = onDocumentWritten({ region: REGION, document: 'coaches/{coachId}/students/{studentId}' }, async (event) => {
+  const after = event.data?.after?.data();
+  const before = event.data?.before?.data() || {};
+  if (!after) return;
+  // Solo si cambió algo que afecta el acceso (evita bucles al escribir "blocked").
+  const keys = ['accessOverride', 'accountDisabled', 'status'];
+  if (event.data.before.exists && keys.every(k => before[k] === after[k])) return;
+  await recomputeStudentAccess(event.params.coachId, event.params.studentId);
+});
+
+exports.onCoachWritten = onDocumentWritten({ region: REGION, document: 'coaches/{coachId}' }, async (event) => {
+  const after = event.data?.after?.data();
+  const before = event.data?.before?.data() || {};
+  if (!after) return;
+  if (before.blockUnpaid === after.blockUnpaid && before.graceDays === after.graceDays) return;
+  await recomputeCoach(event.params.coachId);
+});
+
+exports.dailyMaintenance = onSchedule({ region: REGION, schedule: 'every day 03:00', timeZone: TZ, secrets: [MP_CLIENT_SECRET] }, async () => {
+  const coaches = await db.collection('coaches').select().get();
+  for (const c of coaches.docs) {
+    try {
+      await recomputeCoach(c.id);
+      await getCoachToken(c.id); // renueva el token de MP si está por vencer
+    } catch (e) {
+      logger.error('Mantenimiento diario falló', { coachId: c.id, error: e.message });
+    }
+  }
+});
+
+// ---------------------------------------------------------------- Conectar Mercado Pago (OAuth)
+
+exports.mpConnectStart = onCall({ region: REGION }, async (request) => {
+  const coachId = await requireCoach(request);
+  if (!MP_CLIENT_ID.value()) {
+    throw new HttpsError('failed-precondition', 'Falta configurar la aplicación de Mercado Pago (MP_CLIENT_ID).');
+  }
+  const state = crypto.randomBytes(24).toString('hex');
+  const usePkce = MP_PKCE.value() !== 'false';
+  const pkce = usePkce ? mp.createPkce() : null;
+  await db.doc(`mpOAuthStates/${state}`).set({
+    coachId, verifier: pkce?.verifier || null, createdAt: FieldValue.serverTimestamp(), expiresAt: Date.now() + 15 * 60 * 1000
+  });
+  return {
+    url: mp.buildAuthUrl({ clientId: MP_CLIENT_ID.value(), redirectUri: fnUrl('mpOAuthCallback'), state, challenge: pkce?.challenge })
+  };
+});
+
+exports.mpOAuthCallback = onRequest({ region: REGION, secrets: [MP_CLIENT_SECRET] }, async (req, res) => {
+  const back = (status) => res.redirect(302, `${appUrl()}/?tab=settings&mpconnect=${status}`);
+  const { code, state, error } = req.query;
+  if (error || !code || !state) return back('cancelled');
+  const stateRef = db.doc(`mpOAuthStates/${String(state)}`);
+  const stateSnap = await stateRef.get();
+  if (!stateSnap.exists || stateSnap.data().expiresAt < Date.now()) {
+    if (stateSnap.exists) await stateRef.delete();
+    return back('expired');
+  }
+  const { coachId, verifier } = stateSnap.data();
+  await stateRef.delete(); // un solo uso
+  try {
+    const data = await mp.exchangeCode({
+      clientId: MP_CLIENT_ID.value(), clientSecret: MP_CLIENT_SECRET.value(),
+      code: String(code), redirectUri: fnUrl('mpOAuthCallback'), verifier
+    });
+    const rec = { ...mp.tokenRecord(data), connectedAt: Date.now() };
+    let nickname = null; let email = null;
+    try {
+      const me = await mp.mpFetch('/users/me', rec.accessToken);
+      nickname = me.nickname || [me.first_name, me.last_name].filter(Boolean).join(' ') || null;
+      email = me.email || null;
+    } catch (e) { /* datos opcionales */ }
+    await secretsRef(coachId).set({ mp: rec }, { merge: true });
+    await db.doc(`coaches/${coachId}`).set({
+      mpEnabled: true,
+      mpConnected: { userId: rec.mpUserId, nickname, email, liveMode: rec.liveMode, connectedAt: new Date().toISOString() }
+    }, { merge: true });
+    return back('ok');
+  } catch (e) {
+    logger.error('Error conectando Mercado Pago', { coachId, error: e.message });
+    return back('error');
+  }
+});
+
+exports.mpDisconnect = onCall({ region: REGION }, async (request) => {
+  const coachId = await requireCoach(request);
+  await secretsRef(coachId).set({ mp: FieldValue.delete() }, { merge: true });
+  await db.doc(`coaches/${coachId}`).set({ mpEnabled: false, mpConnected: null }, { merge: true });
+  return { ok: true };
+});
+
+// ---------------------------------------------------------------- Cobro de cuotas
+
+exports.createPaymentLink = onCall({ region: REGION, secrets: [MP_CLIENT_SECRET] }, async (request) => {
   if (!request.auth) throw new HttpsError('unauthenticated', 'Iniciá sesión para pagar.');
   const paymentId = String(request.data?.paymentId || '');
   if (!paymentId) throw new HttpsError('invalid-argument', 'Falta la cuota a pagar.');
@@ -35,16 +229,13 @@ exports.createPaymentLink = onCall({ region: REGION, secrets: [MP_ACCESS_TOKEN] 
   if (!userSnap.exists) throw new HttpsError('permission-denied', 'Tu cuenta no está vinculada.');
   const profile = userSnap.data();
   const coachId = profile.coachId;
-  if (MP_COACH_ID.value() && coachId !== MP_COACH_ID.value()) {
-    throw new HttpsError('failed-precondition', 'El cobro con Mercado Pago no está habilitado para este profe.');
-  }
 
   const [coachSnap, paymentSnap] = await Promise.all([
     db.doc(`coaches/${coachId}`).get(),
     db.doc(`coaches/${coachId}/payments/${paymentId}`).get()
   ]);
   if (!coachSnap.exists || !coachSnap.data().mpEnabled) {
-    throw new HttpsError('failed-precondition', 'El profe no tiene activado el cobro con Mercado Pago.');
+    throw new HttpsError('failed-precondition', 'El profe todavía no conectó su cuenta de Mercado Pago.');
   }
   if (!paymentSnap.exists) throw new HttpsError('not-found', 'No se encontró la cuota.');
   const payment = paymentSnap.data();
@@ -54,18 +245,17 @@ exports.createPaymentLink = onCall({ region: REGION, secrets: [MP_ACCESS_TOKEN] 
   if (payment.status === 'paid') throw new HttpsError('failed-precondition', 'Esa cuota ya está pagada.');
   if (!(Number(payment.amount) > 0)) throw new HttpsError('failed-precondition', 'La cuota no tiene monto.');
 
-  const preference = buildPreference({
+  const token = await getCoachToken(coachId);
+  if (!token) throw new HttpsError('failed-precondition', 'La conexión con Mercado Pago venció. El profe tiene que volver a conectarla.');
+
+  const preference = mp.buildPreference({
     coachId, paymentId, payment,
     coachName: coachSnap.data().name,
-    appUrl: APP_URL.value().replace(/\/$/, ''),
-    notificationUrl: webhookUrl()
+    appUrl: appUrl(),
+    notificationUrl: `${fnUrl('mpWebhook')}?coach=${encodeURIComponent(coachId)}`
   });
-
   try {
-    const pref = await mpFetch('/checkout/preferences', MP_ACCESS_TOKEN.value(), {
-      method: 'POST',
-      body: JSON.stringify(preference)
-    });
+    const pref = await mp.mpFetch('/checkout/preferences', token, { method: 'POST', body: JSON.stringify(preference) });
     await paymentSnap.ref.update({ mpPreferenceId: pref.id, mpLinkCreatedAt: FieldValue.serverTimestamp() });
     return { initPoint: pref.init_point };
   } catch (e) {
@@ -74,15 +264,15 @@ exports.createPaymentLink = onCall({ region: REGION, secrets: [MP_ACCESS_TOKEN] 
   }
 });
 
-exports.mpWebhook = onRequest({ region: REGION, secrets: [MP_ACCESS_TOKEN, MP_WEBHOOK_SECRET] }, async (req, res) => {
+exports.mpWebhook = onRequest({ region: REGION, secrets: [MP_CLIENT_SECRET, MP_WEBHOOK_SECRET] }, async (req, res) => {
   const type = req.query.type || req.query.topic || req.body?.type;
   const dataId = req.query['data.id'] || req.body?.data?.id || req.query.id;
-  if (type !== 'payment' || !dataId) {
+  const coachId = String(req.query.coach || '');
+  if (type !== 'payment' || !dataId || !coachId) {
     res.status(200).send('ignored');
     return;
   }
-
-  if (!isValidSignature({
+  if (!mp.isValidSignature({
     signatureHeader: req.get('x-signature'),
     requestId: req.get('x-request-id'),
     dataId,
@@ -94,19 +284,15 @@ exports.mpWebhook = onRequest({ region: REGION, secrets: [MP_ACCESS_TOKEN, MP_WE
   }
 
   try {
+    const token = await getCoachToken(coachId);
+    if (!token) { res.status(200).send('coach not connected'); return; }
     // Nunca se confía en el cuerpo de la notificación: se consulta el pago a Mercado Pago.
-    const mpPayment = await mpFetch(`/v1/payments/${encodeURIComponent(dataId)}`, MP_ACCESS_TOKEN.value());
-    const ref = parseExternalReference(mpPayment.external_reference);
-    if (!ref) {
-      res.status(200).send('no reference');
-      return;
-    }
+    const mpPayment = await mp.mpFetch(`/v1/payments/${encodeURIComponent(dataId)}`, token);
+    const ref = mp.parseExternalReference(mpPayment.external_reference);
+    if (!ref || ref.coachId !== coachId) { res.status(200).send('no reference'); return; }
     const paymentRef = db.doc(`coaches/${ref.coachId}/payments/${ref.paymentId}`);
     const snap = await paymentRef.get();
-    if (!snap.exists) {
-      res.status(200).send('unknown payment');
-      return;
-    }
+    if (!snap.exists) { res.status(200).send('unknown payment'); return; }
     const payment = snap.data();
 
     if (mpPayment.status !== 'approved') {
@@ -114,35 +300,32 @@ exports.mpWebhook = onRequest({ region: REGION, secrets: [MP_ACCESS_TOKEN, MP_WE
       res.status(200).send('not approved');
       return;
     }
-    if (payment.status === 'paid') {
-      res.status(200).send('already paid');
-      return;
-    }
+    if (payment.status === 'paid') { res.status(200).send('already paid'); return; }
     if (Number(mpPayment.transaction_amount) + 0.01 < Number(payment.amount)) {
       await paymentRef.update({ mpStatus: 'amount_mismatch', mpPaymentId: String(mpPayment.id) });
       logger.warn('Monto pagado menor a la cuota', { paymentId: ref.paymentId, paid: mpPayment.transaction_amount });
       res.status(200).send('amount mismatch');
       return;
     }
-
-    const paidDate = argentinaDate(mpPayment.date_approved);
+    const paidDate = mp.argentinaDate(mpPayment.date_approved);
     await paymentRef.update({
       status: 'paid',
       paidDate,
       method: 'Mercado Pago',
       mpStatus: 'approved',
       mpPaymentId: String(mpPayment.id),
-      receiptUrl: null,
       notes: `Pago acreditado automáticamente por Mercado Pago (operación ${mpPayment.id}).`
     });
     if (payment.studentId) {
-      await db.doc(`coaches/${ref.coachId}/students/${payment.studentId}`)
-        .set({ lastPaymentDate: paidDate }, { merge: true });
+      await db.doc(`coaches/${ref.coachId}/students/${payment.studentId}`).set({ lastPaymentDate: paidDate }, { merge: true });
+      // onPaymentWritten desbloquea al alumno si ya no debe nada vencido.
     }
     res.status(200).send('ok');
   } catch (e) {
     logger.error('Error procesando webhook MP', e);
-    // 500 para que Mercado Pago reintente la notificación.
-    res.status(500).send('error');
+    res.status(500).send('error'); // Mercado Pago reintenta
   }
 });
+
+// Exportado para tests
+exports._internal = { recomputeCoach, recomputeStudentAccess };

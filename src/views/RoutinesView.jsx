@@ -226,6 +226,7 @@ export default function RoutinesView({ appState, currentRole, setSelectedVideo, 
               <span>{activeDay.name}</span>
               <span className="text-xs text-slate-400 font-normal">({activeDay.focus})</span>
             </h2>
+            {activeDay.notes && <p className="text-xs text-amber-200/90 mt-1">📝 {activeDay.notes}</p>}
             <div className="flex items-center gap-3 text-xs text-slate-400 font-mono mt-1">
               <span>{activeDay.blocks.length} Bloques</span>
               <span>•</span>
@@ -295,7 +296,9 @@ export default function RoutinesView({ appState, currentRole, setSelectedVideo, 
                               <span className="text-slate-300">
                                 Carga: <strong className="text-white">{ex.defaultWeight}</strong>
                               </span>
+                              {ex.rest && <><span>•</span><span className="text-slate-300">Descanso: <strong className="text-white">{ex.rest}</strong></span></>}
                             </div>
+                            {ex.notes && <p className="text-[11px] text-amber-200/90 mt-1.5">📝 {ex.notes}</p>}
                           </div>
                         </div>
                       </div>

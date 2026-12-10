@@ -12,12 +12,14 @@ import {
   Plus,
   Star,
   ExternalLink,
-  UserCheck
+  UserCheck,
+  Edit2,
+  Trash2
 } from 'lucide-react';
 import { getYouTubeId, todayISO } from '../utils/helpers';
 import { useEscape } from '../hooks/useEscape';
 
-export default function TechniqueFeedbackView({ appState, currentRole, onAddSubmission, onReviewSubmission, setSelectedVideo, uploadFile, mode }) {
+export default function TechniqueFeedbackView({ appState, currentRole, onAddSubmission, onReviewSubmission, onDeleteSubmission, setSelectedVideo, uploadFile, mode }) {
   const [videoFile, setVideoFile] = useState(null);
   const [uploadPct, setUploadPct] = useState(null);
   const [submitError, setSubmitError] = useState(null);
@@ -217,7 +219,7 @@ export default function TechniqueFeedbackView({ appState, currentRole, onAddSubm
                   </div>
 
                   {/* Coach Feedback Section */}
-                  {sub.coachFeedback ? (
+                  {sub.coachFeedback && selectedReviewItem?.id !== sub.id ? (
                     <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-xs space-y-1.5">
                       <div className="flex items-center justify-between">
                         <span className="text-[10px] text-emerald-400 font-black uppercase tracking-wider flex items-center gap-1">
@@ -229,7 +231,19 @@ export default function TechniqueFeedbackView({ appState, currentRole, onAddSubm
                       <p className="text-slate-200 leading-relaxed font-medium">"{sub.coachFeedback}"</p>
 
                       {currentRole === 'coach' && (
-                        <div className="pt-1 flex justify-end">
+                        <div className="pt-1 flex flex-wrap justify-end gap-2">
+                          <button
+                            onClick={() => { setSelectedReviewItem(sub); setCoachNotes(sub.coachFeedback || ''); setCoachRating(sub.rating || 'Excelente'); }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-slate-800 text-slate-200 font-bold text-[11px]"
+                          >
+                            <Edit2 className="w-3 h-3" aria-hidden="true" /><span>Editar</span>
+                          </button>
+                          <button
+                            onClick={() => window.confirm(`¿Eliminar el video "${sub.exerciseName}" de ${sub.studentName}?`) && onDeleteSubmission?.(sub)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-rose-300 font-bold text-[11px] hover:bg-rose-500/10"
+                          >
+                            <Trash2 className="w-3 h-3" aria-hidden="true" /><span>Eliminar</span>
+                          </button>
                           <button
                             onClick={() => handleShareCorrectionOnWhatsApp(sub)}
                             className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-[11px] transition-colors"

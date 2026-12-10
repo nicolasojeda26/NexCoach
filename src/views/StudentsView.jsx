@@ -18,13 +18,14 @@ import {
   ArrowRight,
   ShieldCheck,
   TrendingUp,
-  Sparkles
+  Sparkles,
+  X
 } from 'lucide-react';
 import { todayISO, addDaysISO, formatDate } from '../utils/helpers';
 import Avatar from '../components/Avatar';
 import { useEscape } from '../hooks/useEscape';
 
-export default function StudentsView({ appState, onAddStudent, onUpdateStudent, onAddWeight, activeStudentId, onSelectStudent, createInvite, mode, notify }) {
+export default function StudentsView({ appState, onAddStudent, onUpdateStudent, onAddWeight, onDeleteRecord, onUpdateRecord, activeStudentId, onSelectStudent, createInvite, mode, notify }) {
   // La ficha abierta es la del alumno activo (se comparte con el selector de arriba).
   const selectedStudentId = activeStudentId;
   const setSelectedStudentId = onSelectStudent;
@@ -407,6 +408,30 @@ export default function StudentsView({ appState, onAddStudent, onUpdateStudent, 
                 </p>
               </div>
 
+              {/* Lo que cargó el alumno + estado de acceso */}
+              {(selectedStudent.personalNotes || selectedStudent.emergencyContact || selectedStudent.access?.blocked) && (
+                <div className="grid sm:grid-cols-2 gap-3">
+                  {selectedStudent.access?.blocked && (
+                    <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-200 sm:col-span-2">
+                      <strong>Acceso bloqueado</strong> ({selectedStudent.access.reason === 'unpaid' ? 'cuota impaga' : selectedStudent.access.reason === 'disabled' ? 'cuenta desactivada' : 'manual'}).
+                      Se gestiona en "Usuarios y accesos".
+                    </div>
+                  )}
+                  {selectedStudent.personalNotes && (
+                    <div className="p-3 rounded-2xl bg-obsidian-surface border border-slate-800 text-xs">
+                      <span className="text-[10px] font-mono font-bold text-amber-300 block">NOTAS DEL ALUMNO</span>
+                      <p className="text-slate-300 mt-1">{selectedStudent.personalNotes}</p>
+                    </div>
+                  )}
+                  {selectedStudent.emergencyContact && (
+                    <div className="p-3 rounded-2xl bg-obsidian-surface border border-slate-800 text-xs">
+                      <span className="text-[10px] font-mono font-bold text-rose-300 block">CONTACTO DE EMERGENCIA</span>
+                      <p className="text-slate-300 mt-1">{selectedStudent.emergencyContact}</p>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Acciones de la ficha */}
               <div className="flex flex-wrap gap-2">
                 <button type="button" onClick={() => openEditModal(selectedStudent)}
@@ -447,7 +472,9 @@ export default function StudentsView({ appState, onAddStudent, onUpdateStudent, 
                 {weightHistory.length ? (
                   <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 text-center text-xs">
                     {weightHistory.slice(-12).map(w => (
-                      <div key={w.id} className="p-3 rounded-2xl bg-obsidian-surface border border-slate-800 font-mono">
+                      <div key={w.id} className="relative p-3 rounded-2xl bg-obsidian-surface border border-slate-800 font-mono group">
+                        <button type="button" onClick={() => window.confirm(`¿Borrar el pesaje de ${w.date} (${w.weight} kg)?`) && onDeleteRecord('weightHistory', w.id, 'Pesaje eliminado')}
+                          aria-label={`Borrar pesaje ${w.date}`} className="absolute top-1 right-1 p-1 rounded-md text-slate-500 hover:text-rose-400"><X className="w-3 h-3" /></button>
                         <span className="text-[10px] text-slate-400 block">{w.date}</span>
                         <strong className="text-sm font-black text-white mt-1 block">{w.weight} kg</strong>
                         <span className="text-[10px] text-volt block mt-0.5">IMC {w.imc}</span>

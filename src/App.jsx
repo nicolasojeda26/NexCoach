@@ -24,6 +24,11 @@ import PaymentsView from './views/PaymentsView';
 import TechniqueFeedbackView from './views/TechniqueFeedbackView';
 import RoutineTemplatesView from './views/RoutineTemplatesView';
 import HabitsNutritionView from './views/HabitsNutritionView';
+import SettingsView from './views/SettingsView';
+import UsersView from './views/UsersView';
+import ProfileView from './views/ProfileView';
+import LockScreen from './components/LockScreen';
+import { computeAccess, TABS_ALLOWED_WHEN_BLOCKED } from './domain/access';
 
 import { useAppData } from './hooks/useAppData';
 import { scopeToStudent, emptyHabits, cloneDays, newId } from './domain/model';
@@ -32,7 +37,8 @@ import { computeProgress } from './domain/progress';
 import { resolveHabits } from './domain/habits';
 import { effectiveStatus, periodKey, todayISO, monthLabel, addMonthsISO } from './utils/helpers';
 
-const STUDENT_TABS = new Set(['dashboard', 'workout', 'routines', 'feedback', 'habits', 'anthropometry', 'strength', 'videos', 'payments']);
+const STUDENT_TABS = new Set(['dashboard', 'workout', 'routines', 'feedback', 'habits', 'anthropometry', 'strength', 'videos', 'payments', 'profile']);
+const COACH_ONLY_TABS = ['templates', 'students', 'users', 'settings'];
 
 export default function App() {
   const data = useAppData();
@@ -55,7 +61,7 @@ function MainApp({ data }) {
   const [currentTab, setCurrentTabRaw] = useState(() => {
     try {
       const t = new URLSearchParams(window.location.search).get('tab');
-      return t && (STUDENT_TABS.has(t) || ['templates', 'students'].includes(t)) ? t : 'dashboard';
+      return t && (STUDENT_TABS.has(t) || COACH_ONLY_TABS.includes(t)) ? t : 'dashboard';
     } catch (e) { return 'dashboard'; }
   });
   const setCurrentTab = useCallback((t) => {
@@ -115,7 +121,9 @@ function MainApp({ data }) {
       const latest = payments
         .filter(p => p.studentId === s.id)
         .sort((a, b) => periodKey(b.monthPeriod) - periodKey(a.monthPeriod))[0];
-      return latest ? { ...s, paymentStatus: latest.status, nextDueDate: latest.status === 'paid' ? s.nextDueDate : latest.dueDate } : s;
+      const access = computeAccess(s, payments, state.coach, today);
+      const base = latest ? { ...s, paymentStatus: latest.status, nextDueDate: latest.status === 'paid' ? s.nextDueDate : latest.dueDate } : s;
+      return { ...base, access };
     });
     const activeStudent = students.find(s => s.id === activeStudentId) || null;
     const scoped = activeStudent ? scopeToStudent({ ...state, payments }, activeStudent.id) : scopeToStudent({}, null);
@@ -124,8 +132,40 @@ function MainApp({ data }) {
     const progress = computeProgress({ studentPlan, scoped, today });
     // Para el alumno, las correcciones de técnica son solo las suyas.
     const techniqueSubmissions = currentRole === 'student' ? scoped.techniqueSubmissions : state.techniqueSubmissions;
-    return { ...state, payments, students, techniqueSubmissions, activeStudent, scoped, studentPlan, habitsDoc, progress };
+    const activeAccess = activeStudent?.access || { blocked: false, reason: 'ok' };
+    return { ...state, payments, students, techniqueSubmissions, activeStudent, activeAccess, scoped, studentPlan, habitsDoc, progress };
   }, [state, activeStudentId, currentRole]);
+
+  // El profe mantiene actualizado el campo "blocked" de cada alumno (las reglas de seguridad lo usan;
+  // el servidor hace lo mismo todos los días y cuando cambia una cuota).
+  useEffect(() => {
+    if (currentRole !== 'coach') return;
+    const changed = viewState.students
+      .filter(s => Boolean(s.blocked) !== s.access.blocked || (s.blockReason || 'ok') !== s.access.reason)
+      .map(s => {
+        const raw = state.students.find(x => x.id === s.id);
+        return { ...raw, blocked: s.access.blocked, blockReason: s.access.reason };
+      });
+    if (changed.length) run(() => actions.upsert('students', changed));
+  }, [viewState.students, currentRole]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Volver de conectar Mercado Pago (?mpconnect=ok|error|cancelled|expired)
+  useEffect(() => {
+    try {
+      const st = new URLSearchParams(window.location.search).get('mpconnect');
+      if (!st) return;
+      const msgs = {
+        ok: ['¡Listo! Mercado Pago quedó conectado. Tus alumnos ya pueden pagar la cuota desde la app.', 'ok'],
+        cancelled: ['Cancelaste la conexión con Mercado Pago.', 'error'],
+        expired: ['La conexión tardó demasiado. Probá de nuevo.', 'error'],
+        error: ['Mercado Pago no pudo completar la conexión. Probá de nuevo en unos minutos.', 'error']
+      };
+      const [m, k] = msgs[st] || msgs.error;
+      notify(m, k);
+      setCurrentTab('settings');
+      window.history.replaceState(window.history.state, '', window.location.pathname);
+    } catch (e) { /* noop */ }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Botón "Atrás" de Android: desde cualquier pantalla vuelve al inicio; en el inicio sale.
   useEffect(() => setRootBackHandler(() => {
@@ -155,6 +195,7 @@ function MainApp({ data }) {
   const handleRoleChange = (role) => {
     setDemoRole(role);
     if (role === 'student' && !STUDENT_TABS.has(currentTab)) setCurrentTab('workout');
+    if (role === 'coach' && currentTab === 'profile') setCurrentTab('dashboard');
   };
 
   // ---------------------------------------------------------------- Pagos
@@ -166,7 +207,33 @@ function MainApp({ data }) {
     }
   });
   const handleAddPayment = (p) => run(() => actions.upsert('payments', p), 'Cuota creada');
-  const handleUpdateCoachInfo = (patch) => run(() => actions.updateCoach(patch), 'Datos guardados');
+  const handleUpdateCoachInfo = (patch, okMsg = 'Datos guardados') => run(() => actions.updateCoach(patch), okMsg);
+  const handleDeletePayment = (id) => run(() => actions.remove('payments', id), 'Cuota eliminada');
+
+  // ---------------------------------------------------------------- Planes
+  const handleSavePlan = (plan, { updatePending } = {}) => run(async () => {
+    await actions.upsert('plans', plan);
+    if (updatePending) {
+      const studentIds = new Set(state.students.filter(s => s.planId === plan.id).map(s => s.id));
+      const pend = state.payments.filter(p => studentIds.has(p.studentId) && p.status !== 'paid' && p.status !== 'waived' && p.amount !== plan.price);
+      if (pend.length) await actions.upsert('payments', pend.map(p => ({ ...p, amount: plan.price })));
+    }
+  }, 'Plan guardado');
+  const handleDeletePlan = (id) => run(() => actions.remove('plans', id), 'Plan eliminado');
+
+  // ---------------------------------------------------------------- Videoteca
+  const handleSaveVideo = (video) => run(() => actions.upsert('videoLibrary', video), 'Video guardado');
+  const handleDeleteVideo = (video) => run(async () => {
+    await actions.remove('videoLibrary', video.id);
+    if (video.storagePath) await actions.deleteFile(video.storagePath).catch(() => {});
+    if (video.thumbPath) await actions.deleteFile(video.thumbPath).catch(() => {});
+  }, 'Video eliminado');
+
+  // ---------------------------------------------------------------- Perfil del alumno
+  const handleSaveOwnProfile = (studentId, patch) => run(() => (currentRole === 'student'
+    ? actions.updateOwnProfile(studentId, patch)
+    : actions.upsert('students', { ...state.students.find(x => x.id === studentId), ...patch })), 'Datos guardados');
+  const handleResetPassword = () => run(() => data.auth.resetPassword(data.user?.email || ''), 'Te mandamos un email para crear una contraseña nueva.');
 
   // ---------------------------------------------------------------- Alumnos
   const handleAddStudent = (newStudent) => run(async () => {
@@ -190,7 +257,9 @@ function MainApp({ data }) {
     setActiveStudentId(newStudent.id);
   }, 'Alumno creado');
 
-  const handleUpdateStudent = (s) => run(async () => {
+  const handleUpdateStudent = (input) => run(async () => {
+    // "access" se calcula en pantalla: no se guarda.
+    const { access, ...s } = input; // eslint-disable-line no-unused-vars
     await actions.upsert('students', s);
     // Si cambió el nombre, se actualiza en sus cuotas pendientes.
     const pend = state.payments.filter(p => p.studentId === s.id && p.status !== 'paid' && p.studentName !== s.name);
@@ -201,6 +270,8 @@ function MainApp({ data }) {
   const handleAddMeasurement = (m) => run(() => actions.upsert('anthropometry', { id: newId('anth'), studentId: activeStudentId, ...m }), 'Medidas guardadas');
   const handleAddStrengthLog = (l) => run(() => actions.upsert('strengthProgression', { id: newId('str'), studentId: activeStudentId, ...l }), 'Registro de fuerza guardado');
   const handleAddWeight = (w) => run(() => actions.upsert('weightHistory', { id: newId('wt'), studentId: w.studentId || activeStudentId, ...w }), 'Peso registrado');
+  const handleUpdateRecord = (col, rec, msg = 'Cambios guardados') => run(() => actions.upsert(col, rec), msg);
+  const handleDeleteRecord = (col, id, msg = 'Registro eliminado') => run(() => actions.remove(col, id), msg);
 
   const handleAddSubmission = (sub) => run(() => actions.upsert('techniqueSubmissions', sub), 'Video enviado al profe');
   const handleReviewSubmission = (subId, review) => run(async () => {
@@ -251,6 +322,9 @@ function MainApp({ data }) {
     setCurrentTab('workout');
   };
 
+  // Alumno bloqueado: solo puede usar "Mi cuota" y "Mi perfil".
+  const isLockedOut = currentRole === 'student' && viewState.activeAccess.blocked && !TABS_ALLOWED_WHEN_BLOCKED.has(currentTab);
+
   const openReport = () => setIsReportModalOpen(true);
   const openBadges = () => setIsBadgesModalOpen(true);
 
@@ -295,9 +369,19 @@ function MainApp({ data }) {
         </div>
 
         <main id="contenido" tabIndex={-1} className="flex-1 min-w-0 p-3.5 sm:p-6 lg:p-8 overflow-y-auto pb-24 md:pb-8 focus:outline-none">
+          {isLockedOut ? (
+            <LockScreen access={viewState.activeAccess} coach={viewState.coach} onGoToPayments={() => setCurrentTab('payments')} />
+          ) : (<>
+          {currentRole === 'coach' && viewState.activeAccess.blocked && !['users', 'settings', 'students', 'templates'].includes(currentTab) && (
+            <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-200 text-xs font-semibold">
+              <span>{viewState.activeStudent?.name} tiene el acceso bloqueado ({viewState.activeAccess.reason === 'unpaid' ? 'cuota impaga' : 'manual'}): él solo ve "Mi cuota".</span>
+              <button onClick={() => setCurrentTab('users')} className="underline">Gestionar acceso</button>
+            </div>
+          )}
           {currentTab === 'dashboard' && (
             <DashboardView appState={viewState} setCurrentTab={setCurrentTab} setSelectedVideo={setSelectedVideo}
-              currentRole={currentRole} onOpenReport={openReport} onOpenBadges={openBadges} />
+              currentRole={currentRole} onOpenReport={openReport} onOpenBadges={openBadges}
+              onDeleteSession={(id) => handleDeleteRecord('workoutLogs', id, 'Sesión eliminada')} />
           )}
           {currentTab === 'workout' && (
             <WorkoutView key={`${activeStudentId}-${activeWorkoutDay?.id || 'auto'}`} appState={viewState}
@@ -314,6 +398,7 @@ function MainApp({ data }) {
           {currentTab === 'feedback' && (
             <TechniqueFeedbackView appState={viewState} currentRole={currentRole}
               onAddSubmission={handleAddSubmission} onReviewSubmission={handleReviewSubmission}
+              onDeleteSubmission={(sub) => handleDeleteRecord('techniqueSubmissions', sub.id, 'Video eliminado')}
               setSelectedVideo={setSelectedVideo} uploadFile={actions.uploadFile} mode={mode} />
           )}
           {currentTab === 'habits' && (
@@ -326,23 +411,44 @@ function MainApp({ data }) {
           )}
           {currentTab === 'students' && currentRole === 'coach' && (
             <StudentsView appState={viewState} onAddStudent={handleAddStudent} onUpdateStudent={handleUpdateStudent}
-              onAddWeight={handleAddWeight} activeStudentId={activeStudentId} onSelectStudent={setActiveStudentId}
+              onAddWeight={handleAddWeight} onDeleteRecord={handleDeleteRecord} onUpdateRecord={handleUpdateRecord} activeStudentId={activeStudentId} onSelectStudent={setActiveStudentId}
               createInvite={actions.createInvite} mode={mode} notify={notify} />
           )}
           {currentTab === 'anthropometry' && (
-            <AnthropometryView key={activeStudentId} appState={viewState} currentRole={currentRole} onAddMeasurement={handleAddMeasurement} />
+            <AnthropometryView key={activeStudentId} appState={viewState} currentRole={currentRole} onAddMeasurement={handleAddMeasurement}
+              onUpdateRecord={handleUpdateRecord} onDeleteRecord={handleDeleteRecord} />
           )}
           {currentTab === 'strength' && (
-            <StrengthProgressView key={activeStudentId} appState={viewState} currentRole={currentRole} onAddStrengthLog={handleAddStrengthLog} />
+            <StrengthProgressView key={activeStudentId} appState={viewState} currentRole={currentRole} onAddStrengthLog={handleAddStrengthLog}
+              onUpdateRecord={handleUpdateRecord} onDeleteRecord={handleDeleteRecord} />
           )}
           {currentTab === 'videos' && (
-            <VideoLibraryView appState={viewState} setSelectedVideo={setSelectedVideo} />
+            <VideoLibraryView appState={viewState} setSelectedVideo={setSelectedVideo} currentRole={currentRole} mode={mode}
+              onSaveVideo={handleSaveVideo} onDeleteVideo={handleDeleteVideo} uploadVideo={actions.uploadLibraryVideo} notify={notify} />
           )}
           {currentTab === 'payments' && (
             <PaymentsView appState={viewState} onUpdatePayment={handleUpdatePayment} onAddPayment={handleAddPayment}
+              onDeletePayment={handleDeletePayment}
               onUpdateCoachInfo={handleUpdateCoachInfo} currentRole={currentRole} mode={mode}
               mercadoPagoLink={actions.mercadoPagoLink} notify={notify} />
           )}
+          {currentTab === 'settings' && currentRole === 'coach' && (
+            <SettingsView appState={viewState} mode={mode} onUpdateCoach={handleUpdateCoachInfo}
+              onSavePlan={handleSavePlan} onDeletePlan={handleDeletePlan}
+              connectMercadoPago={actions.connectMercadoPago} disconnectMercadoPago={() => actions.disconnectMP()}
+              uploadPhoto={actions.uploadProfilePhoto} notify={notify} />
+          )}
+          {currentTab === 'users' && currentRole === 'coach' && (
+            <UsersView appState={viewState} mode={mode} onUpdateStudent={handleUpdateStudent}
+              createInvite={actions.createInvite} notify={notify}
+              onOpenStudent={(id) => { setActiveStudentId(id); setCurrentTab('students'); }} />
+          )}
+          {currentTab === 'profile' && currentRole === 'student' && (
+            <ProfileView appState={viewState} mode={mode} user={data.user} onSaveProfile={handleSaveOwnProfile}
+              uploadPhoto={actions.uploadProfilePhoto} onResetPassword={handleResetPassword}
+              onSignOut={isCloud ? () => data.auth.signOut() : null} notify={notify} />
+          )}
+          </>)}
         </main>
       </div>
 

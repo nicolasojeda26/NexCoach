@@ -13,12 +13,16 @@ import {
   Droplets,
   Layers,
   Award,
-  Printer
+  Printer,
+  Settings,
+  ShieldCheck,
+  UserCircle2
 } from 'lucide-react';
 
 export default function Sidebar({ currentTab, setCurrentTab, currentRole, appState, onOpenReport, onOpenBadges }) {
   const pendingCount = appState.payments.filter(p => p.status === 'overdue' || p.status === 'pending').length;
   const pendingReviews = (appState.techniqueSubmissions || []).filter(s => s.status === 'pending').length;
+  const blockedCount = (appState.students || []).filter(s => s.access?.blocked && s.status !== 'inactive').length;
 
   const menuItems = [
     {
@@ -85,10 +89,29 @@ export default function Sidebar({ currentTab, setCurrentTab, currentRole, appSta
     },
     {
       id: 'payments',
-      label: 'Control de Pagos',
+      label: currentRole === 'coach' ? 'Control de Pagos' : 'Mi Cuota',
       icon: CreditCard,
       badge: currentRole === 'coach' && pendingCount > 0 ? pendingCount : null,
       roles: ['coach', 'student']
+    },
+    {
+      id: 'users',
+      label: 'Usuarios y Accesos',
+      icon: ShieldCheck,
+      badge: currentRole === 'coach' && blockedCount > 0 ? blockedCount : null,
+      roles: ['coach']
+    },
+    {
+      id: 'settings',
+      label: 'Configuración',
+      icon: Settings,
+      roles: ['coach']
+    },
+    {
+      id: 'profile',
+      label: 'Mi Perfil',
+      icon: UserCircle2,
+      roles: ['student']
     }
   ];
 
