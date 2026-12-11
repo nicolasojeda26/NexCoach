@@ -1,14 +1,8 @@
 import React, { useState } from 'react';
 import {
-  Layers,
   Copy,
   Plus,
   CheckCircle2,
-  Calendar,
-  Sparkles,
-  Dumbbell,
-  ArrowRight,
-  BookOpen,
   Edit2,
   Trash2,
   CopyPlus,
@@ -179,7 +173,7 @@ export default function RoutineTemplatesView({ appState, onApplyTemplate, onSave
 
       {/* Modal: Asignar Plantilla a Alumno */}
       {isAssignModalOpen && selectedTemplate && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fadeIn">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fadeIn" role="dialog" aria-modal="true" aria-label="Asignar plantilla">
           <form onSubmit={handleConfirmAssign} className="bg-slate-900 border border-slate-700 w-full max-w-md rounded-2xl p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <h3 className="text-base font-bold text-white">Clonar Plantilla de Entrenamiento</h3>

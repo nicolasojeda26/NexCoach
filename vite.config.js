@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
@@ -41,7 +42,10 @@ const manifest = {
   ]
 };
 
+const pkgVersion = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
+
 export default defineConfig({
+  define: { 'import.meta.env.VITE_APP_VERSION': JSON.stringify(pkgVersion) },
   plugins: [
     react(),
     VitePWA({
@@ -54,7 +58,9 @@ export default defineConfig({
         // Toda la app queda guardada en el celular: abre sin señal en el gimnasio.
         globPatterns: ['**/*.{js,css,html,svg,png,woff2,webmanifest}'],
         navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/__/, /^\/api\//],
+        navigateFallbackDenylist: [/^\/__/, /^\/api\//, /^\/(privacidad|terminos)\.html/],
+        // Notificaciones push (Firebase Cloud Messaging) sin cargar Firebase en el service worker.
+        importScripts: ['push-sw.js'],
         cleanupOutdatedCaches: true,
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         runtimeCaching: [

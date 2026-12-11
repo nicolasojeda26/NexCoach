@@ -2,17 +2,11 @@ import React, { useState } from 'react';
 import {
   Video,
   Upload,
-  Play,
   CheckCircle2,
   Clock,
-  AlertCircle,
   MessageSquare,
   Sparkles,
   Send,
-  Plus,
-  Star,
-  ExternalLink,
-  UserCheck,
   Edit2,
   Trash2
 } from 'lucide-react';

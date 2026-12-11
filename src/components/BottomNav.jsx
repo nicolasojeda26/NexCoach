@@ -8,13 +8,14 @@ export default function BottomNav({ currentTab, setCurrentTab, currentRole, appS
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   useEscape(showMoreMenu, () => setShowMoreMenu(false));
   // Barra inferior: las secciones "fijadas" por el profe (hasta 4); el resto va a "Más".
-  const all = getNavModules(appState.coach, currentRole).map(m => ({ ...m, Icon: NAV_ICONS[m.icon] || NAV_ICONS.LayoutDashboard }));
+  const all = getNavModules(appState.coach, currentRole, { assistant: appState.isAssistant }).map(m => ({ ...m, Icon: NAV_ICONS[m.icon] || NAV_ICONS.LayoutDashboard }));
   const badges = navBadges(appState, currentRole);
   const pinned = (all.filter(m => m.pinned).length ? all.filter(m => m.pinned) : all).slice(0, 4);
   const pinnedIds = new Set(pinned.map(m => m.id));
   const items = [
     ...pinned.map(m => ({ id: m.id, label: m.short, icon: m.Icon, highlight: m.highlight && currentRole === 'student', badge: badges[m.id] })),
-    { id: 'more', label: 'Más', icon: MoreHorizontal, isMore: true }
+    { id: 'more', label: 'Más', icon: MoreHorizontal, isMore: true,
+      badge: all.filter(m => !pinnedIds.has(m.id)).reduce((acc, m) => acc + (badges[m.id] || 0), 0) || null }
   ];
   const showReport = isExtraEnabled(appState.coach, 'report');
   const showBadges = isExtraEnabled(appState.coach, 'badges');

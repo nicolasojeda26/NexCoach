@@ -1,24 +1,15 @@
 import React, { useState } from 'react';
 import {
-  CreditCard,
-  CheckCircle2,
-  Clock,
-  AlertTriangle,
   Send,
   Plus,
-  DollarSign,
   Receipt,
   Search,
-  Filter,
   Building,
   Copy,
   Check,
-  User,
-  Calendar,
   Sparkles,
   ExternalLink,
   MessageCircle,
-  ShieldCheck,
   Zap,
   Edit2
 } from 'lucide-react';

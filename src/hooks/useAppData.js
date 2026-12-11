@@ -6,7 +6,7 @@ import {
   updateCoachDoc, uploadStudentFile, createInvite as fbCreateInvite, createMercadoPagoLink,
   signIn, signOut, signUpCoach, signUpStudent, resetPassword, createCoachSpace,
   uploadLibraryFile, uploadCoachPhoto, deleteStorageFile, startMercadoPagoConnect, disconnectMercadoPago,
-  updateOwnStudentProfile
+  updateOwnStudentProfile, signUpAssistant, createStaffInvite as fbCreateStaffInvite, savePushToken
 } from '../services/firebase';
 import { compressImage, fileToDataURL, MAX_VIDEO_MB } from '../utils/media';
 
@@ -118,7 +118,7 @@ export function useAppData() {
     if (isVideo && file.size > MAX_VIDEO_MB * 1024 * 1024) {
       throw new Error(`El video supera los ${MAX_VIDEO_MB} MB. Recortalo o subilo a YouTube/Drive y pegá el link.`);
     }
-    const toSend = isImage ? await compressImage(file, kind === 'meals' ? { maxSide: 900, quality: 0.72 } : {}) : file;
+    const toSend = isImage ? await compressImage(file, ['meals', 'progress', 'chat'].includes(kind) ? { maxSide: 900, quality: 0.72 } : {}) : file;
     if (mode === 'local') {
       if (isVideo) throw new Error('En la demo los videos se comparten por link (YouTube, Drive o Loom).');
       onProgress?.(100);
@@ -191,14 +191,31 @@ export function useAppData() {
     await updateOwnStudentProfile(coachId, studentId, patch);
   }, [mode, coachId]);
 
+  // Invitación para un ayudante (otro entrenador). En la demo se simula.
+  const createStaffInvite = useCallback(async (name) => {
+    const code = Array.from({ length: 8 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join('');
+    if (mode === 'local') {
+      setLocalState(prev => ({ ...prev, staff: [...(prev.staff || []), { id: `staff-${code}`, name, email: '', active: true, inviteCode: code, pending: true, createdAt: new Date().toISOString() }] }));
+      return code;
+    }
+    return fbCreateStaffInvite(coachId, name);
+  }, [mode, coachId]);
+
+  const registerPushToken = useCallback(async (token, meta) => {
+    if (mode !== 'cloud' || !token) return;
+    await savePushToken(coachId, token, { uid: user?.uid, studentId: profile?.studentId || null, role: profile?.role, ...meta });
+  }, [mode, coachId, user, profile]);
+
   const actions = useMemo(() => ({
     upsert, remove, updateCoach, reset, uploadFile, createInvite, mercadoPagoLink,
-    uploadLibraryVideo, uploadProfilePhoto, uploadLogo, deleteFile, connectMercadoPago, disconnectMP, updateOwnProfile
+    uploadLibraryVideo, uploadProfilePhoto, uploadLogo, deleteFile, connectMercadoPago, disconnectMP, updateOwnProfile,
+    createStaffInvite, registerPushToken
   }), [upsert, remove, updateCoach, reset, uploadFile, createInvite, mercadoPagoLink,
-    uploadLibraryVideo, uploadProfilePhoto, uploadLogo, deleteFile, connectMercadoPago, disconnectMP, updateOwnProfile]);
+    uploadLibraryVideo, uploadProfilePhoto, uploadLogo, deleteFile, connectMercadoPago, disconnectMP, updateOwnProfile,
+    createStaffInvite, registerPushToken]);
 
   const auth = useMemo(() => ({
-    signIn, signOut, signUpCoach, signUpStudent, resetPassword,
+    signIn, signOut, signUpCoach, signUpStudent, signUpAssistant, resetPassword,
     completeCoachProfile: async (data) => {
       setStatus('loading');
       await createCoachSpace(user.uid, { ...data, email: user.email });

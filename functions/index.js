@@ -17,7 +17,7 @@
 //   firebase functions:secrets:set MP_WEBHOOK_SECRET
 const crypto = require('crypto');
 const { onCall, onRequest, HttpsError } = require('firebase-functions/v2/https');
-const { onDocumentWritten } = require('firebase-functions/v2/firestore');
+const { onDocumentWritten, onDocumentCreated } = require('firebase-functions/v2/firestore');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { defineSecret, defineString } = require('firebase-functions/params');
 const logger = require('firebase-functions/logger');
@@ -25,6 +25,8 @@ const { initializeApp } = require('firebase-admin/app');
 const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 const mp = require('./mp');
 const { computeAccess, missingMonthlyCharges } = require('./access');
+const { COACH_INBOX, dueReminders, coachOverdueSummary, messageNotice } = require('./notify');
+const { getMessaging } = require('firebase-admin/messaging');
 
 initializeApp();
 const db = getFirestore();
@@ -155,6 +157,107 @@ exports.dailyMaintenance = onSchedule({ region: REGION, schedule: 'every day 03:
       logger.error('Mantenimiento diario falló', { coachId: c.id, error: e.message });
     }
   }
+});
+
+// ---------------------------------------------------------------- Avisos y notificaciones push
+
+// Guarda el aviso en la bandeja de la app y lo manda como push a los dispositivos del destinatario.
+// to = studentId del alumno, o COACH_INBOX para el profe y sus ayudantes.
+async function notify(coachId, notice) {
+  const { id, ...data } = notice;
+  const ref = id ? db.doc(`coaches/${coachId}/notifications/${id}`) : db.collection(`coaches/${coachId}/notifications`).doc();
+  if (id && (await ref.get()).exists) return false; // ya avisado (recordatorios diarios)
+  await ref.set({ ...data, read: false, createdAt: new Date().toISOString() });
+
+  const tokensSnap = notice.studentId === COACH_INBOX
+    ? await db.collection(`coaches/${coachId}/pushTokens`).where('studentId', '==', null).get()
+    : await db.collection(`coaches/${coachId}/pushTokens`).where('studentId', '==', notice.studentId).get();
+  const tokens = tokensSnap.docs.map(d => d.data().token).filter(Boolean);
+  if (!tokens.length) return true;
+  try {
+    const res = await getMessaging().sendEachForMulticast({
+      tokens,
+      notification: { title: notice.title, body: notice.body },
+      data: { tab: notice.tab || '', tag: notice.kind || '' },
+      android: { priority: 'high', notification: { channelId: 'nexcoach' } },
+      webpush: { fcmOptions: { link: `/?tab=${notice.tab || ''}` } }
+    });
+    // Tokens vencidos o desinstalados: se borran.
+    const dead = [];
+    res.responses.forEach((r, i) => {
+      const code = r.error?.code || '';
+      if (/registration-token-not-registered|invalid-registration-token|invalid-argument/.test(code)) dead.push(tokensSnap.docs[i].ref);
+    });
+    await Promise.all(dead.map(ref => ref.delete()));
+  } catch (e) {
+    logger.warn('No se pudo mandar el push', { coachId, error: e.message });
+  }
+  return true;
+}
+
+async function sendDailyReminders(coachId) {
+  const [paymentsSnap, studentsSnap] = await Promise.all([
+    db.collection(`coaches/${coachId}/payments`).get(),
+    db.collection(`coaches/${coachId}/students`).get()
+  ]);
+  const payments = paymentsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+  const students = studentsSnap.docs.map(d => ({ id: d.id, ...d.data() })).filter(s => s.status !== 'inactive');
+  const active = new Set(students.map(s => s.id));
+  const today = todayAR();
+  let sent = 0;
+  for (const n of dueReminders(payments.filter(p => active.has(p.studentId)), today)) {
+    if (await notify(coachId, n)) sent += 1;
+  }
+  const summary = coachOverdueSummary(payments.filter(p => active.has(p.studentId)), students, today);
+  if (summary && await notify(coachId, summary)) sent += 1;
+  return sent;
+}
+
+// Recordatorios de cuota a las 10 de la mañana (no a la madrugada).
+exports.dailyReminders = onSchedule({ region: REGION, schedule: 'every day 10:00', timeZone: TZ }, async () => {
+  const coaches = await db.collection('coaches').select().get();
+  for (const c of coaches.docs) {
+    try { await sendDailyReminders(c.id); } catch (e) { logger.error('Recordatorios fallaron', { coachId: c.id, error: e.message }); }
+  }
+});
+
+exports.onMessageCreated = onDocumentCreated({ region: REGION, document: 'coaches/{coachId}/messages/{id}' }, async (event) => {
+  const msg = event.data?.data();
+  if (!msg) return;
+  const { coachId } = event.params;
+  const [coachSnap, studentSnap] = await Promise.all([
+    db.doc(`coaches/${coachId}`).get(),
+    db.doc(`coaches/${coachId}/students/${msg.studentId}`).get()
+  ]);
+  await notify(coachId, messageNotice(msg, studentSnap.data()?.name, coachSnap.data()?.name));
+});
+
+exports.onSubmissionWritten = onDocumentWritten({ region: REGION, document: 'coaches/{coachId}/techniqueSubmissions/{id}' }, async (event) => {
+  const before = event.data?.before?.exists ? event.data.before.data() : null;
+  const after = event.data?.after?.exists ? event.data.after.data() : null;
+  if (!after) return;
+  const { coachId } = event.params;
+  if (!before) {
+    const st = await db.doc(`coaches/${coachId}/students/${after.studentId}`).get();
+    await notify(coachId, { studentId: COACH_INBOX, title: 'Video nuevo para corregir', body: `${st.data()?.name || 'Un alumno'} mandó "${after.exerciseName || 'un ejercicio'}".`, tab: 'feedback', kind: 'submission' });
+  } else if (before.status !== 'reviewed' && after.status === 'reviewed') {
+    await notify(coachId, { studentId: after.studentId, title: 'Tu profe corrigió tu video', body: `${after.exerciseName || 'Ejercicio'}: ${after.rating || 'revisado'}. Mirá la devolución.`, tab: 'feedback', kind: 'review' });
+  }
+});
+
+exports.onMesocycleCreated = onDocumentCreated({ region: REGION, document: 'coaches/{coachId}/mesocycles/{id}' }, async (event) => {
+  const meso = event.data?.data();
+  if (!meso?.studentId) return;
+  await notify(event.params.coachId, { studentId: meso.studentId, title: 'Tenés una rutina nueva', body: `${meso.name}. Entrá para ver los ejercicios.`, tab: 'routines', kind: 'routine' });
+});
+
+// Lugares ocupados de cada clase por fecha (los alumnos no pueden contar las reservas de otros).
+exports.onBookingWritten = onDocumentWritten({ region: REGION, document: 'coaches/{coachId}/bookings/{id}' }, async (event) => {
+  const b = event.data?.after?.data() || event.data?.before?.data();
+  if (!b?.classId || !b?.date) return;
+  const { coachId } = event.params;
+  const snap = await db.collection(`coaches/${coachId}/bookings`).where('classId', '==', b.classId).where('date', '==', b.date).get();
+  await db.doc(`coaches/${coachId}/classes/${b.classId}`).set({ taken: { [b.date]: snap.size } }, { merge: true });
 });
 
 // ---------------------------------------------------------------- Conectar Mercado Pago (OAuth)
@@ -328,4 +431,4 @@ exports.mpWebhook = onRequest({ region: REGION, secrets: [MP_CLIENT_SECRET, MP_W
 });
 
 // Exportado para tests
-exports._internal = { recomputeCoach, recomputeStudentAccess };
+exports._internal = { recomputeCoach, recomputeStudentAccess, notify, sendDailyReminders };

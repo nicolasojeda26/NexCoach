@@ -1,0 +1,50 @@
+# Revisión automática: en cada cambio corre la revisión de código, el build y las pruebas.
+name: CI
+
+on:
+  push:
+    branches: [main, 'qa/**']
+  pull_request:
+
+jobs:
+  app:
+    name: Revisión de código y build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+
+  functions:
+    name: Pruebas del servidor (cuotas, bloqueos, Mercado Pago, avisos)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
+      - run: npm ci --prefix functions
+      - run: npm test --prefix functions
+
+  rules:
+    name: Pruebas de las reglas de seguridad
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - run: npx --yes firebase-tools@13 emulators:exec --only firestore --project demo-nexcoach "node --test tests/firestore.rules.test.js"

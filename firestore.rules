@@ -2,8 +2,10 @@ rules_version = '2';
 
 // Reglas de seguridad de NexCoach.
 // - Cada profe es dueño de su espacio: coaches/{uid}/...
-// - Cada alumno solo puede leer SUS datos (cuotas, rutinas, medidas, etc.) y escribir
-//   únicamente sus sesiones, sus hábitos y sus videos de técnica.
+// - Los ayudantes (rol "assistant") trabajan con los alumnos del profe: rutinas, seguimiento,
+//   mensajes y clases. Nunca ven cuotas, configuración ni la cuenta de Mercado Pago.
+// - Cada alumno solo puede leer SUS datos y escribir únicamente sus sesiones, hábitos,
+//   videos de técnica, fotos de progreso, mensajes y reservas.
 // - Las cuotas solo las modifica el profe o el servidor (webhook de Mercado Pago).
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -13,6 +15,13 @@ service cloud.firestore {
     function hasProfile() { return signedIn() && exists(userPath()); }
     function profile() { return get(userPath()).data; }
     function isCoach(coachId) { return signedIn() && request.auth.uid == coachId; }
+    // Ayudante activo del profe (el profe lo puede desactivar en cualquier momento).
+    function staffPath(coachId) { return /databases/$(database)/documents/coaches/$(coachId)/staff/$(request.auth.uid); }
+    function isAssistant(coachId) {
+      return hasProfile() && profile().role == 'assistant' && profile().coachId == coachId
+        && exists(staffPath(coachId)) && get(staffPath(coachId)).data.get('active', false) == true;
+    }
+    function isStaff(coachId) { return isCoach(coachId) || isAssistant(coachId); }
     function myStudentId() { return profile().studentId; }
     function myStudentDoc(coachId) {
       return get(/databases/$(database)/documents/coaches/$(coachId)/students/$(myStudentId())).data;
@@ -27,6 +36,7 @@ service cloud.firestore {
     function readsOwn(coachId) { return isStudentOf(coachId) && resource.data.studentId == myStudentId(); }
     function writesOwn(coachId) { return isStudentOf(coachId) && request.resource.data.studentId == myStudentId(); }
     function invitePath(code) { return /databases/$(database)/documents/invites/$(code); }
+    function onlyChanges(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
 
     // Perfil de cada usuario: rol, profe y alumno vinculado. Se crea una sola vez.
     match /users/{uid} {
@@ -36,13 +46,19 @@ service cloud.firestore {
         || (request.resource.data.role == 'student'
             && request.resource.data.inviteCode is string
             && getAfter(invitePath(request.resource.data.inviteCode)).data.usedBy == uid
+            && get(invitePath(request.resource.data.inviteCode)).data.get('kind', 'student') == 'student'
             && get(invitePath(request.resource.data.inviteCode)).data.coachId == request.resource.data.coachId
             && get(invitePath(request.resource.data.inviteCode)).data.studentId == request.resource.data.studentId)
+        || (request.resource.data.role == 'assistant'
+            && request.resource.data.inviteCode is string
+            && getAfter(invitePath(request.resource.data.inviteCode)).data.usedBy == uid
+            && get(invitePath(request.resource.data.inviteCode)).data.get('kind', 'student') == 'staff'
+            && get(invitePath(request.resource.data.inviteCode)).data.coachId == request.resource.data.coachId)
       );
       allow update, delete: if false;
     }
 
-    // Códigos de invitación para que el alumno cree su cuenta.
+    // Códigos de invitación (alumnos y ayudantes).
     match /invites/{code} {
       allow get: if signedIn();
       allow list: if false;
@@ -66,86 +82,158 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Reportes de errores de la app (los lee Litoral.dev desde la consola de Firebase).
+    match /errorReports/{id} {
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.message is string && request.resource.data.message.size() < 2000
+        && request.resource.data.keys().hasOnly(['uid', 'coachId', 'role', 'message', 'stack', 'url', 'userAgent', 'appVersion', 'createdAt']);
+      allow read, update, delete: if false;
+    }
+
     match /coaches/{coachId} {
       // Datos del profe (nombre, alias, CBU): los alumnos los necesitan para pagar.
-      allow read: if isCoach(coachId) || isStudentOf(coachId);
+      allow read: if isStaff(coachId) || isStudentOf(coachId);
       allow create, update: if isCoach(coachId);
       allow delete: if false;
 
+      // Ayudantes del profe. El ayudante crea su ficha al aceptar la invitación; el profe la activa/desactiva.
+      match /staff/{uid} {
+        allow read: if isCoach(coachId) || (signedIn() && request.auth.uid == uid);
+        allow create: if signedIn() && request.auth.uid == uid
+          && getAfter(userPath()).data.role == 'assistant'
+          && getAfter(userPath()).data.coachId == coachId
+          && request.resource.data.active == true;
+        allow update, delete: if isCoach(coachId);
+      }
+
       match /students/{sid} {
-        allow read: if isCoach(coachId) || (isStudentOf(coachId) && sid == myStudentId());
+        allow read: if isStaff(coachId) || (isStudentOf(coachId) && sid == myStudentId());
         allow write: if isCoach(coachId);
+        // El ayudante actualiza datos de seguimiento (nunca plan, cuota, bloqueo ni cuenta).
+        allow update: if isAssistant(coachId)
+          && onlyChanges(['currentWeight', 'currentIMC', 'targetWeight', 'targetIMC', 'notes', 'custom']);
         // El alumno edita solo sus datos de contacto y se vincula a su ficha (nunca su plan, cuota ni bloqueo).
         allow update: if isStudentOf(coachId) && sid == myStudentId()
-          && request.resource.data.diff(resource.data).affectedKeys()
-               .hasOnly(['phone', 'avatar', 'emergencyContact', 'personalNotes', 'linkedUid', 'accountEmail', 'linkedAt', 'prefs'])
+          && onlyChanges(['phone', 'avatar', 'emergencyContact', 'personalNotes', 'linkedUid', 'accountEmail', 'linkedAt', 'prefs'])
           && request.resource.data.get('linkedUid', request.auth.uid) == request.auth.uid;
       }
 
       // Compartido con todos sus alumnos
       match /plans/{id} {
-        allow read: if isCoach(coachId) || isStudentOf(coachId);
+        allow read: if isStaff(coachId) || isStudentOf(coachId);
         allow write: if isCoach(coachId);
       }
       match /videoLibrary/{id} {
-        allow read: if isCoach(coachId) || (isStudentOf(coachId) && hasAccess(coachId));
-        allow write: if isCoach(coachId);
+        allow read: if isStaff(coachId) || (isStudentOf(coachId) && hasAccess(coachId));
+        allow write: if isStaff(coachId);
       }
-
-      // Solo el profe
       // Biblioteca de ejercicios del profe: la ven sus alumnos habilitados.
       match /exercises/{id} {
-        allow read: if isCoach(coachId) || (isStudentOf(coachId) && hasAccess(coachId));
-        allow write: if isCoach(coachId);
+        allow read: if isStaff(coachId) || (isStudentOf(coachId) && hasAccess(coachId));
+        allow write: if isStaff(coachId);
       }
       match /routineTemplates/{id} {
-        allow read, write: if isCoach(coachId);
+        allow read, write: if isStaff(coachId);
+      }
+      // Clases grupales: las ven los alumnos habilitados. "taken" (lugares ocupados) lo mantiene el servidor.
+      match /classes/{id} {
+        allow read: if isStaff(coachId) || (isStudentOf(coachId) && hasAccess(coachId));
+        allow write: if isStaff(coachId);
       }
 
-      // Del alumno, solo lectura para él
+      // Cuotas: solo el profe (los ayudantes no ven la plata)
       match /payments/{id} {
         allow read: if isCoach(coachId) || readsOwn(coachId);
         allow write: if isCoach(coachId);
       }
       match /mesocycles/{id} {
-        allow read: if isCoach(coachId) || (readsOwn(coachId) && hasAccess(coachId));
-        allow write: if isCoach(coachId);
+        allow read: if isStaff(coachId) || (readsOwn(coachId) && hasAccess(coachId));
+        allow write: if isStaff(coachId);
       }
       match /anthropometry/{id} {
-        allow read: if isCoach(coachId) || readsOwn(coachId);
-        allow write: if isCoach(coachId);
+        allow read: if isStaff(coachId) || readsOwn(coachId);
+        allow write: if isStaff(coachId);
       }
       match /strengthProgression/{id} {
-        allow read: if isCoach(coachId) || readsOwn(coachId);
-        allow write: if isCoach(coachId);
+        allow read: if isStaff(coachId) || readsOwn(coachId);
+        allow write: if isStaff(coachId);
       }
       match /weightHistory/{id} {
-        allow read: if isCoach(coachId) || readsOwn(coachId);
-        allow write: if isCoach(coachId);
+        allow read: if isStaff(coachId) || readsOwn(coachId);
+        allow write: if isStaff(coachId);
       }
 
       // El alumno registra sus sesiones (no las puede borrar ni editar después)
       match /workoutLogs/{id} {
-        allow read: if isCoach(coachId) || readsOwn(coachId);
-        allow create: if isCoach(coachId) || (writesOwn(coachId) && hasAccess(coachId));
-        allow update, delete: if isCoach(coachId);
+        allow read: if isStaff(coachId) || readsOwn(coachId);
+        allow create: if isStaff(coachId) || (writesOwn(coachId) && hasAccess(coachId));
+        allow update, delete: if isStaff(coachId);
       }
 
       // El alumno envía videos; la calificación y la devolución las pone el profe
       match /techniqueSubmissions/{id} {
-        allow read: if isCoach(coachId) || readsOwn(coachId);
-        allow create: if isCoach(coachId) || (writesOwn(coachId) && hasAccess(coachId)
+        allow read: if isStaff(coachId) || readsOwn(coachId);
+        allow create: if isStaff(coachId) || (writesOwn(coachId) && hasAccess(coachId)
           && request.resource.data.status == 'pending'
           && request.resource.data.rating == null
           && request.resource.data.coachFeedback == null);
-        allow update, delete: if isCoach(coachId);
+        allow update, delete: if isStaff(coachId);
       }
 
       // Hábitos: un documento por alumno (id = studentId)
       match /habits/{sid} {
-        allow read: if isCoach(coachId) || readsOwn(coachId);
-        allow write: if isCoach(coachId)
+        allow read: if isStaff(coachId) || readsOwn(coachId);
+        allow write: if isStaff(coachId)
           || (isStudentOf(coachId) && hasAccess(coachId) && sid == myStudentId() && request.resource.data.studentId == sid);
+      }
+
+      // Fotos de progreso: el alumno sube y borra las suyas
+      match /progressPhotos/{id} {
+        allow read: if isStaff(coachId) || readsOwn(coachId);
+        allow create, update: if isStaff(coachId) || writesOwn(coachId);
+        allow delete: if isStaff(coachId) || readsOwn(coachId);
+      }
+
+      // Mensajes profe ↔ alumno (una conversación por alumno)
+      match /messages/{id} {
+        allow read: if isStaff(coachId) || readsOwn(coachId);
+        allow create: if (isStaff(coachId) && request.resource.data.from == 'coach')
+          || (writesOwn(coachId) && request.resource.data.from == 'student'
+              && request.resource.data.readByCoach == false
+              && request.resource.data.text is string && request.resource.data.text.size() <= 2000);
+        // Marcar como leído: cada lado solo su marca.
+        allow update: if (isStaff(coachId) && onlyChanges(['readByCoach']))
+          || (readsOwn(coachId) && onlyChanges(['readByStudent']));
+        allow delete: if isStaff(coachId);
+      }
+
+      // Avisos de la app (studentId = alumno destinatario o "__coach__" para el profe)
+      match /notifications/{id} {
+        allow read: if isStaff(coachId) || readsOwn(coachId);
+        allow create, delete: if isStaff(coachId);
+        allow update: if isStaff(coachId) || (readsOwn(coachId) && onlyChanges(['read']));
+      }
+
+      // Dispositivos para notificaciones push (id = token)
+      match /pushTokens/{token} {
+        allow read: if isCoach(coachId);
+        allow create, update: if signedIn() && request.resource.data.uid == request.auth.uid
+          && (isStaff(coachId) || writesOwn(coachId));
+        allow delete: if isCoach(coachId) || (signedIn() && resource.data.uid == request.auth.uid);
+      }
+
+      // Reservas de clases (id = clase_fecha_alumno). El alumno reserva si hay lugar y cancela la suya.
+      match /bookings/{id} {
+        allow read: if isStaff(coachId) || readsOwn(coachId);
+        allow create: if isStaff(coachId) || (writesOwn(coachId) && hasAccess(coachId)
+          && id == request.resource.data.classId + '_' + request.resource.data.date + '_' + myStudentId()
+          && exists(/databases/$(database)/documents/coaches/$(coachId)/classes/$(request.resource.data.classId))
+          && get(/databases/$(database)/documents/coaches/$(coachId)/classes/$(request.resource.data.classId)).data.get('active', true) == true
+          && get(/databases/$(database)/documents/coaches/$(coachId)/classes/$(request.resource.data.classId)).data.get('taken', {}).get(request.resource.data.date, 0)
+             < get(/databases/$(database)/documents/coaches/$(coachId)/classes/$(request.resource.data.classId)).data.capacity);
+        allow update: if isStaff(coachId);
+        allow delete: if isStaff(coachId) || readsOwn(coachId);
       }
     }
   }

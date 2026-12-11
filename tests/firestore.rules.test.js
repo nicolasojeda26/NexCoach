@@ -3,7 +3,7 @@
 import { test, before, after, beforeEach } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
-import { doc, getDoc, setDoc, updateDoc, collection, getDocs, query, where, writeBatch } from 'firebase/firestore';
+import { doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs, query, where, writeBatch } from 'firebase/firestore';
 
 let env;
 const COACH = 'coach-1';
@@ -216,4 +216,116 @@ test('la marca y la personalización solo las cambia el profe', async () => {
   await assertSucceeds(updateDoc(doc(as(COACH), 'coaches/coach-1'), { branding: { appName: 'Larroca Training', primary: '#fb923c' }, modules: { habits: { enabled: false } } }));
   await assertSucceeds(getDoc(doc(as('alu-a'), 'coaches/coach-1')));
   await assertFails(updateDoc(doc(as('alu-a'), 'coaches/coach-1'), { branding: { appName: 'Hackeado' } }));
+});
+
+// ---------------------------------------------------------------- Ayudantes, mensajes, fotos, avisos y clases
+async function seedStaff(active = true) {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, 'users/ayu-1'), { role: 'assistant', coachId: COACH, inviteCode: 'STAFF001' });
+    await setDoc(doc(db, 'coaches/coach-1/staff/ayu-1'), { name: 'Ayu', active });
+    await setDoc(doc(db, 'coaches/coach-1/mesocycles/m-a'), { studentId: 'std-a', name: 'Meso' });
+  });
+}
+
+test('ayudante: trabaja con rutinas y alumnos, pero no ve cuotas ni cambia la configuración', async () => {
+  await seedStaff();
+  const db = as('ayu-1');
+  await assertSucceeds(getDoc(doc(db, 'coaches/coach-1/mesocycles/m-a')));
+  await assertSucceeds(setDoc(doc(db, 'coaches/coach-1/mesocycles/m-new'), { studentId: 'std-a', name: 'Nueva' }));
+  await assertSucceeds(getDocs(collection(db, 'coaches/coach-1/students')));
+  await assertSucceeds(updateDoc(doc(db, 'coaches/coach-1/students/std-a'), { currentWeight: 60 }));
+  await assertFails(updateDoc(doc(db, 'coaches/coach-1/students/std-a'), { planId: 'gratis' }));
+  await assertFails(updateDoc(doc(db, 'coaches/coach-1/students/std-a'), { blocked: false }));
+  await assertFails(getDoc(doc(db, 'coaches/coach-1/payments/p-a')));
+  await assertFails(getDocs(collection(db, 'coaches/coach-1/payments')));
+  await assertFails(updateDoc(doc(db, 'coaches/coach-1'), { alias: 'MIO' }));
+  await assertFails(setDoc(doc(db, 'coaches/coach-1/plans/plan-1'), { name: 'x', price: 0 }));
+  await assertFails(updateDoc(doc(db, 'coaches/coach-1/staff/ayu-1'), { active: true, name: 'Jefe' }));
+});
+
+test('ayudante desactivado por el profe: no ve nada', async () => {
+  await seedStaff(false);
+  await assertFails(getDoc(doc(as('ayu-1'), 'coaches/coach-1/mesocycles/m-a')));
+  await assertFails(getDoc(doc(as('ayu-1'), 'coaches/coach-1')));
+});
+
+test('alta de ayudante solo con un código de ayudante', async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'invites/STAFF002'), { coachId: COACH, kind: 'staff', usedBy: null });
+  });
+  const db = as('nuevo-ayu');
+  // Con un código de alumno no se puede hacer ayudante
+  await assertFails((async () => {
+    const b = writeBatch(db);
+    b.update(doc(db, 'invites/NEWCODE1'), { usedBy: 'nuevo-ayu', usedAt: 1 });
+    b.set(doc(db, 'users/nuevo-ayu'), { role: 'assistant', coachId: COACH, inviteCode: 'NEWCODE1' });
+    await b.commit();
+  })());
+  const b = writeBatch(db);
+  b.update(doc(db, 'invites/STAFF002'), { usedBy: 'nuevo-ayu', usedAt: 1 });
+  b.set(doc(db, 'users/nuevo-ayu'), { role: 'assistant', coachId: COACH, inviteCode: 'STAFF002' });
+  b.set(doc(db, 'coaches/coach-1/staff/nuevo-ayu'), { name: 'Nuevo', active: true });
+  await assertSucceeds(b.commit());
+  await assertSucceeds(getDoc(doc(db, 'coaches/coach-1/mesocycles/inexistente')));
+});
+
+test('mensajes: cada alumno ve y escribe solo su conversación, y solo marca leído lo suyo', async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'coaches/coach-1/messages/m1'), { studentId: 'std-a', from: 'coach', text: 'hola', readByCoach: true, readByStudent: false });
+    await setDoc(doc(ctx.firestore(), 'coaches/coach-1/messages/m2'), { studentId: 'std-b', from: 'coach', text: 'hola', readByCoach: true, readByStudent: false });
+  });
+  const db = as('alu-a');
+  await assertSucceeds(getDocs(query(collection(db, 'coaches/coach-1/messages'), where('studentId', '==', 'std-a'))));
+  await assertFails(getDoc(doc(db, 'coaches/coach-1/messages/m2')));
+  await assertSucceeds(setDoc(doc(db, 'coaches/coach-1/messages/m3'), { studentId: 'std-a', from: 'student', text: 'gracias', readByCoach: false, readByStudent: true }));
+  await assertFails(setDoc(doc(db, 'coaches/coach-1/messages/m4'), { studentId: 'std-a', from: 'coach', text: 'me hago pasar', readByCoach: true }));
+  await assertFails(setDoc(doc(db, 'coaches/coach-1/messages/m5'), { studentId: 'std-b', from: 'student', text: 'x', readByCoach: false }));
+  await assertSucceeds(updateDoc(doc(db, 'coaches/coach-1/messages/m1'), { readByStudent: true }));
+  await assertFails(updateDoc(doc(db, 'coaches/coach-1/messages/m1'), { text: 'editado' }));
+  await assertSucceeds(updateDoc(doc(as(COACH), 'coaches/coach-1/messages/m3'), { readByCoach: true }));
+});
+
+test('fotos de progreso: el alumno sube y borra las suyas; no las de otro', async () => {
+  const db = as('alu-a');
+  await assertSucceeds(setDoc(doc(db, 'coaches/coach-1/progressPhotos/ph1'), { studentId: 'std-a', date: '2026-12-10', photos: {} }));
+  await assertFails(setDoc(doc(db, 'coaches/coach-1/progressPhotos/ph2'), { studentId: 'std-b', date: '2026-12-10', photos: {} }));
+  await assertSucceeds(deleteDoc(doc(db, 'coaches/coach-1/progressPhotos/ph1')));
+});
+
+test('avisos: el alumno lee los suyos y solo los marca como leídos; no ve los del profe', async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'coaches/coach-1/notifications/n1'), { studentId: 'std-a', title: 'Cuota', read: false });
+    await setDoc(doc(ctx.firestore(), 'coaches/coach-1/notifications/n2'), { studentId: '__coach__', title: 'Mensaje', read: false });
+  });
+  const db = as('alu-a');
+  await assertSucceeds(getDocs(query(collection(db, 'coaches/coach-1/notifications'), where('studentId', '==', 'std-a'))));
+  await assertFails(getDoc(doc(db, 'coaches/coach-1/notifications/n2')));
+  await assertSucceeds(updateDoc(doc(db, 'coaches/coach-1/notifications/n1'), { read: true }));
+  await assertFails(updateDoc(doc(db, 'coaches/coach-1/notifications/n1'), { title: 'otra cosa' }));
+  await assertFails(setDoc(doc(db, 'coaches/coach-1/notifications/n3'), { studentId: 'std-a', title: 'falso' }));
+});
+
+test('reservas: el alumno reserva si hay cupo y cancela la suya', async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'coaches/coach-1/classes/c1'), { name: 'Funcional', capacity: 2, active: true, taken: { '2026-12-14': 1, '2026-12-16': 2 } });
+  });
+  const db = as('alu-a');
+  await assertSucceeds(getDoc(doc(db, 'coaches/coach-1/classes/c1')));
+  await assertSucceeds(setDoc(doc(db, 'coaches/coach-1/bookings/c1_2026-12-14_std-a'), { classId: 'c1', date: '2026-12-14', studentId: 'std-a' }));
+  await assertFails(setDoc(doc(db, 'coaches/coach-1/bookings/c1_2026-12-16_std-a'), { classId: 'c1', date: '2026-12-16', studentId: 'std-a' }));
+  await assertFails(setDoc(doc(db, 'coaches/coach-1/bookings/c1_2026-12-14_std-b'), { classId: 'c1', date: '2026-12-14', studentId: 'std-b' }));
+  await assertFails(setDoc(doc(db, 'coaches/coach-1/bookings/otro-id'), { classId: 'c1', date: '2026-12-18', studentId: 'std-a' }));
+  await assertSucceeds(deleteDoc(doc(db, 'coaches/coach-1/bookings/c1_2026-12-14_std-a')));
+  await assertFails(setDoc(doc(db, 'coaches/coach-1/classes/c1'), { name: 'Hackeada', capacity: 99 }));
+});
+
+test('dispositivos para push y reportes de errores', async () => {
+  const db = as('alu-a');
+  await assertSucceeds(setDoc(doc(db, 'coaches/coach-1/pushTokens/tok1'), { token: 'tok1', uid: 'alu-a', studentId: 'std-a', role: 'student' }));
+  await assertFails(setDoc(doc(db, 'coaches/coach-1/pushTokens/tok2'), { token: 'tok2', uid: 'otro', studentId: 'std-a' }));
+  await assertFails(getDocs(collection(db, 'coaches/coach-1/pushTokens')));
+  await assertSucceeds(setDoc(doc(db, 'errorReports/e1'), { uid: 'alu-a', message: 'Falló algo', stack: '', url: '/', userAgent: 'x', appVersion: '1', coachId: null, role: 'student', createdAt: 'x' }));
+  await assertFails(getDoc(doc(db, 'errorReports/e1')));
+  await assertFails(setDoc(doc(db, 'errorReports/e2'), { uid: 'otro', message: 'x' }));
 });

@@ -8,14 +8,18 @@ export const STATE_VERSION = 2;
 export const COLLECTIONS = [
   'students', 'plans', 'payments', 'mesocycles', 'routineTemplates', 'techniqueSubmissions',
   'workoutLogs', 'anthropometry', 'strengthProgression', 'weightHistory', 'habits', 'videoLibrary',
-  'exercises'
+  'exercises', 'progressPhotos', 'messages', 'notifications', 'classes', 'bookings', 'staff'
 ];
 
 // Colecciones privadas de cada alumno (el alumno solo lee las suyas).
 export const STUDENT_SCOPED = [
   'payments', 'mesocycles', 'techniqueSubmissions', 'workoutLogs',
-  'anthropometry', 'strengthProgression', 'weightHistory', 'habits'
+  'anthropometry', 'strengthProgression', 'weightHistory', 'habits',
+  'progressPhotos', 'messages', 'notifications', 'bookings'
 ];
+
+// Destinatario de los avisos dirigidos al profe (los del alumno llevan su studentId).
+export const COACH_INBOX = '__coach__';
 
 export const DEFAULT_COACH = {
   name: '',
@@ -104,6 +108,16 @@ function demoWorkoutLogs(studentId, meso) {
     if (back % 9 === 0) continue; // algún día perdido
     const day = days[(dow - 1) % days.length];
     const total = (day.blocks || []).reduce((a, b) => a + (b.exercises || []).length * (b.rounds || 3), 0);
+    // Cargas que fueron subiendo semana a semana (para el historial por ejercicio).
+    const loads = {};
+    const done = {};
+    (day.blocks || []).forEach(b => (b.exercises || []).forEach(e => {
+      const m = String(e.defaultWeight || '').match(/([0-9]+(?:\.[0-9]+)?)/);
+      const kg = m ? parseFloat(m[1]) : 0;
+      if (!kg) return;
+      loads[e.name] = Math.max(0, Math.round((kg - Math.floor(back / 7) * 1.25) * 2) / 2);
+      done[e.name] = { sets: b.rounds || 3, total: b.rounds || 3 };
+    }));
     logs.push({
       id: `session-demo-${date}`,
       date,
@@ -115,7 +129,8 @@ function demoWorkoutLogs(studentId, meso) {
       completedSets: Math.max(1, total - (back % 4)),
       totalSets: total,
       rpe: 6 + (back % 4),
-      loads: {}
+      loads,
+      done
     });
   }
   return logs.reverse();
@@ -146,7 +161,13 @@ export function migrateState(raw, { seedDemo = false } = {}) {
     weightHistory: (src.weightHistory || []).map((w, i) => ({ id: w.id || `wt-${i + 1}`, studentId: w.studentId || primaryId, ...w })),
     habits: Array.isArray(src.habits) ? src.habits : [],
     videoLibrary: src.videoLibrary || [],
-    exercises: Array.isArray(src.exercises) ? src.exercises : []
+    exercises: Array.isArray(src.exercises) ? src.exercises : [],
+    progressPhotos: src.progressPhotos || [],
+    messages: src.messages || [],
+    notifications: src.notifications || [],
+    classes: Array.isArray(src.classes) ? src.classes : [],
+    bookings: src.bookings || [],
+    staff: src.staff || []
   };
 
   // Plantillas: ahora guardan su estructura de días. Las viejas toman la del primer mesociclo.
@@ -191,6 +212,16 @@ export function migrateState(raw, { seedDemo = false } = {}) {
     out.exercises = exercisesFromRoutines([...out.mesocycles, ...out.routineTemplates]);
   }
 
+  // Clases grupales de ejemplo (solo cuando el estado no las tenía: demo o datos viejos del navegador).
+  if (!Array.isArray(src.classes)) out.classes = demoClasses();
+  if (seedDemo && !out.messages.length && primaryId) {
+    out.messages = [{
+      id: 'msg-demo-1', studentId: primaryId, from: 'coach', authorName: out.coach.name || 'Tu profe',
+      text: '¡Hola! Por acá me podés escribir cualquier duda de la rutina o de la alimentación.',
+      createdAt: `${addDaysISO(todayISO(), -2)}T10:00:00.000Z`, readByCoach: true, readByStudent: false
+    }];
+  }
+
   // La demo arranca con historial de entrenamientos para que racha y asistencia tengan datos reales.
   if ((seedDemo || (isV1 && src.gamification)) && !out.workoutLogs.length && primaryId) {
     out.workoutLogs = demoWorkoutLogs(primaryId, out.mesocycles.find(m => m.studentId === primaryId));
@@ -210,6 +241,10 @@ export function scopeToStudent(state, studentId) {
     workoutLogs: byStudent(state.workoutLogs),
     techniqueSubmissions: byStudent(state.techniqueSubmissions),
     payments: byStudent(state.payments),
+    progressPhotos: byStudent(state.progressPhotos),
+    messages: byStudent(state.messages).sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || '')),
+    notifications: byStudent(state.notifications),
+    bookings: byStudent(state.bookings),
     habits: (state.habits || []).find(h => h.studentId === studentId) || null
   };
 }
@@ -250,4 +285,13 @@ export function exercisesFromRoutines(routines = []) {
     });
   }))));
   return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name, 'es'));
+}
+
+// Clases grupales de ejemplo para la demo.
+export function demoClasses() {
+  return [
+    { id: 'cls-1', name: 'Funcional', weekday: 1, time: '19:00', durationMin: 60, capacity: 10, place: 'Gimnasio', active: true, taken: {} },
+    { id: 'cls-2', name: 'Funcional', weekday: 3, time: '19:00', durationMin: 60, capacity: 10, place: 'Gimnasio', active: true, taken: {} },
+    { id: 'cls-3', name: 'Movilidad y core', weekday: 5, time: '08:00', durationMin: 45, capacity: 6, place: 'Parque Mitre', active: true, taken: {} }
+  ];
 }

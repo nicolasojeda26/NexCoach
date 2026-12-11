@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { ShieldCheck, UserCheck, Loader2, Eye } from 'lucide-react';
+import { ShieldCheck, UserCheck, Loader2, Eye, Users } from 'lucide-react';
+import LegalLinks from './LegalLinks';
 import Logo from './Logo';
 import { authErrorMessage } from '../services/firebase';
 
@@ -8,11 +9,11 @@ const inputCls = 'w-full p-3 rounded-xl bg-slate-950 border border-slate-800 tex
 // Pantalla de ingreso: profe o alumno, iniciar sesión o crear cuenta (el alumno con su código).
 export default function AuthScreen({ data }) {
   const { status, auth, enterDemo, error } = data;
-  const inviteFromUrl = (() => {
-    try { return new URLSearchParams(window.location.search).get('invite') || ''; } catch (e) { return ''; }
-  })();
+  const params = (() => { try { return new URLSearchParams(window.location.search); } catch (e) { return new URLSearchParams(); } })();
+  const staffFromUrl = params.get('staff') || '';
+  const inviteFromUrl = params.get('invite') || staffFromUrl;
 
-  const [role, setRole] = useState(inviteFromUrl ? 'student' : 'coach');
+  const [role, setRole] = useState(staffFromUrl ? 'assistant' : inviteFromUrl ? 'student' : 'coach');
   const [isSignUp, setIsSignUp] = useState(Boolean(inviteFromUrl));
   const [form, setForm] = useState({ name: '', phone: '', email: '', password: '', code: inviteFromUrl });
   const [busy, setBusy] = useState(false);
@@ -40,6 +41,9 @@ export default function AuthScreen({ data }) {
         await auth.signIn(form.email, form.password);
       } else if (role === 'coach') {
         await auth.signUpCoach(form);
+      } else if (role === 'assistant') {
+        await auth.signUpAssistant(form);
+        if (inviteFromUrl) window.history.replaceState({}, '', window.location.pathname);
       } else {
         await auth.signUpStudent(form);
         if (inviteFromUrl) window.history.replaceState({}, '', window.location.pathname);
@@ -77,8 +81,8 @@ export default function AuthScreen({ data }) {
             </>
           ) : (
             <>
-              <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-slate-950 border border-slate-800" role="tablist" aria-label="Tipo de cuenta">
-                {[['coach', 'Soy profe', ShieldCheck], ['student', 'Soy alumno', UserCheck]].map(([id, label, Icon]) => (
+              <div className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-slate-950 border border-slate-800" role="tablist" aria-label="Tipo de cuenta">
+                {[['coach', 'Profe', ShieldCheck], ['student', 'Alumno', UserCheck], ['assistant', 'Ayudante', Users]].map(([id, label, Icon]) => (
                   <button key={id} type="button" role="tab" aria-selected={role === id} onClick={() => setRole(id)}
                     className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-black transition-colors ${role === id ? 'bg-emerald-500 text-night' : 'text-slate-400 hover:text-white'}`}>
                     <Icon className="w-4 h-4" aria-hidden="true" />{label}
@@ -89,6 +93,11 @@ export default function AuthScreen({ data }) {
             </>
           )}
 
+          {isSignUp && role === 'assistant' && (
+            <label className="block text-xs text-slate-300 font-semibold">Nombre y apellido
+              <input className={`${inputCls} mt-1`} value={form.name} onChange={set('name')} required autoComplete="name" />
+            </label>
+          )}
           {(status === 'needsProfile' || (isSignUp && role === 'coach')) && (
             <>
               <label className="block text-xs text-slate-300 font-semibold">Nombre y apellido
@@ -109,8 +118,8 @@ export default function AuthScreen({ data }) {
                 <input className={`${inputCls} mt-1`} type="password" value={form.password} onChange={set('password')} required minLength={6}
                   autoComplete={isSignUp ? 'new-password' : 'current-password'} />
               </label>
-              {isSignUp && role === 'student' && (
-                <label className="block text-xs text-slate-300 font-semibold">Código de invitación de tu profe
+              {isSignUp && (role === 'student' || role === 'assistant') && (
+                <label className="block text-xs text-slate-300 font-semibold">{role === 'assistant' ? 'Código de ayudante que te pasó el profe' : 'Código de invitación de tu profe'}
                   <input className={`${inputCls} mt-1 font-mono uppercase tracking-widest`} value={form.code} onChange={set('code')} required
                     minLength={8} maxLength={8} placeholder="ABCD2345" autoCapitalize="characters" />
                 </label>
@@ -132,7 +141,7 @@ export default function AuthScreen({ data }) {
           {status !== 'needsProfile' && (
             <div className="flex items-center justify-between text-xs">
               <button type="button" onClick={() => { setIsSignUp(!isSignUp); setMessage(null); }} className="text-emerald-400 font-bold hover:underline">
-                {isSignUp ? 'Ya tengo cuenta' : role === 'student' ? 'Tengo un código de invitación' : 'Crear cuenta de profe'}
+                {isSignUp ? 'Ya tengo cuenta' : role === 'coach' ? 'Crear cuenta de profe' : 'Tengo un código de invitación'}
               </button>
               {!isSignUp && (
                 <button type="button" onClick={forgot} className="text-slate-400 hover:text-white">Olvidé mi contraseña</button>
@@ -147,6 +156,7 @@ export default function AuthScreen({ data }) {
         <button type="button" onClick={enterDemo} className="w-full flex items-center justify-center gap-2 text-xs text-slate-400 hover:text-emerald-400">
           <Eye className="w-4 h-4" aria-hidden="true" /> Ver la demo con datos de ejemplo
         </button>
+        <LegalLinks />
       </div>
     </div>
   );

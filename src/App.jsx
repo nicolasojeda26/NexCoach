@@ -33,6 +33,16 @@ import ExercisesView from './views/ExercisesView';
 import { BrandContext } from './components/Logo';
 import { applyTheme } from './theme';
 import { getBranding, getStudentPrefs, getNavModules, getLifts } from './domain/custom';
+import CalendarView from './views/CalendarView';
+import MessagesView from './views/MessagesView';
+import ProgressPhotosView from './views/ProgressPhotosView';
+import ClassesView from './views/ClassesView';
+import BusinessView from './views/BusinessView';
+import NotificationBell from './components/NotificationBell';
+import ErrorBoundary from './components/ErrorBoundary';
+import { enablePush } from './platform/push';
+import { setErrorContext } from './platform/errors';
+import { COACH_INBOX } from './domain/model';
 import { computeAccess, TABS_ALLOWED_WHEN_BLOCKED } from './domain/access';
 
 import { useAppData } from './hooks/useAppData';
@@ -42,8 +52,9 @@ import { computeProgress } from './domain/progress';
 import { resolveHabits } from './domain/habits';
 import { effectiveStatus, periodKey, todayISO, monthLabel, addMonthsISO } from './utils/helpers';
 
-const STUDENT_TABS = new Set(['dashboard', 'workout', 'routines', 'feedback', 'habits', 'anthropometry', 'strength', 'videos', 'exercises', 'payments', 'profile']);
-const COACH_ONLY_TABS = ['templates', 'students', 'users', 'settings', 'customize'];
+const STUDENT_TABS = new Set(['dashboard', 'workout', 'routines', 'feedback', 'messages', 'calendar', 'classes', 'habits', 'anthropometry', 'strength', 'photos', 'videos', 'exercises', 'payments', 'profile']);
+const COACH_ONLY_TABS = ['templates', 'students', 'users', 'settings', 'customize', 'business'];
+const daysUntil = (iso, today) => Math.round((Date.parse(`${iso}T12:00:00`) - Date.parse(`${today}T12:00:00`)) / 864e5);
 
 export default function App() {
   const data = useAppData();
@@ -60,7 +71,10 @@ export default function App() {
 function MainApp({ data }) {
   const { state, actions, mode, profile } = data;
   const isCloud = mode === 'cloud';
-  const lockedRole = isCloud ? profile?.role : null; // en la nube el rol lo define la cuenta
+  // En la nube el rol lo define la cuenta. El ayudante usa la vista del profe, sin plata ni configuración.
+  const isAssistant = isCloud && profile?.role === 'assistant';
+  const lockedRole = isCloud ? (isAssistant ? 'coach' : profile?.role) : null;
+  useEffect(() => { setErrorContext(() => ({ coachId: profile?.coachId, role: profile?.role || 'demo' }), isCloud); }, [profile, isCloud]);
 
   // Accesos directos del ícono (mantener presionado): /?tab=workout, /?tab=payments
   const [currentTab, setCurrentTabRaw] = useState(() => {
@@ -114,7 +128,7 @@ function MainApp({ data }) {
 
   // Cuotas del mes: el profe las genera solas al abrir la app (IDs fijos, no se duplican).
   useEffect(() => {
-    if (currentRole !== 'coach') return;
+    if (currentRole !== 'coach' || isAssistant) return;
     const missing = missingMonthlyCharges(state);
     if (missing.length) run(() => actions.upsert('payments', missing));
   }, [state.students, state.payments, state.plans, state.coach?.billingDay, currentRole]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -139,13 +153,13 @@ function MainApp({ data }) {
     // Para el alumno, las correcciones de técnica son solo las suyas.
     const techniqueSubmissions = currentRole === 'student' ? scoped.techniqueSubmissions : state.techniqueSubmissions;
     const activeAccess = activeStudent?.access || { blocked: false, reason: 'ok' };
-    return { ...state, payments, students, techniqueSubmissions, activeStudent, activeAccess, scoped, studentPlan, habitsDoc, progress };
-  }, [state, activeStudentId, currentRole]);
+    return { ...state, payments, students, techniqueSubmissions, activeStudent, activeAccess, scoped, studentPlan, habitsDoc, progress, isAssistant };
+  }, [state, activeStudentId, currentRole, isAssistant]);
 
   // El profe mantiene actualizado el campo "blocked" de cada alumno (las reglas de seguridad lo usan;
   // el servidor hace lo mismo todos los días y cuando cambia una cuota).
   useEffect(() => {
-    if (currentRole !== 'coach') return;
+    if (currentRole !== 'coach' || isAssistant) return;
     const changed = viewState.students
       .filter(s => Boolean(s.blocked) !== s.access.blocked || (s.blockReason || 'ok') !== s.access.reason)
       .map(s => {
@@ -166,7 +180,7 @@ function MainApp({ data }) {
   }, [branding, previewBranding, studentPrefs?.theme, studentPrefs?.fontSize, state.coach?.coachFontSize]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Si el profe apaga una sección, el alumno que estaba ahí vuelve al inicio.
-  const navIds = useMemo(() => new Set(getNavModules(state.coach, currentRole).map(m => m.id)), [state.coach, currentRole]);
+  const navIds = useMemo(() => new Set(getNavModules(state.coach, currentRole, { assistant: isAssistant }).map(m => m.id)), [state.coach, currentRole, isAssistant]);
   useEffect(() => {
     if (!navIds.has(currentTab) && currentTab !== 'dashboard') setCurrentTab(navIds.has('dashboard') ? 'dashboard' : [...navIds][0]);
   }, [navIds, currentTab, setCurrentTab]);
@@ -218,6 +232,7 @@ function MainApp({ data }) {
     setDemoRole(role);
     if (role === 'student' && !STUDENT_TABS.has(currentTab)) setCurrentTab('workout');
     if (role === 'coach' && currentTab === 'profile') setCurrentTab('dashboard');
+    if (role === 'student' && currentTab === 'business') setCurrentTab('workout');
     if (role === 'student' && COACH_ONLY_TABS.includes(currentTab)) setCurrentTab('workout');
   };
 
@@ -251,6 +266,88 @@ function MainApp({ data }) {
     if (video.storagePath) await actions.deleteFile(video.storagePath).catch(() => {});
     if (video.thumbPath) await actions.deleteFile(video.thumbPath).catch(() => {});
   }, 'Video eliminado');
+
+  // ---------------------------------------------------------------- Avisos
+  // En la nube los crea el servidor; en la demo, la propia app.
+  const localNotify = (notice) => {
+    if (mode !== 'local') return;
+    actions.upsert('notifications', { id: newId('ntf'), read: false, createdAt: new Date().toISOString(), ...notice }).catch(() => {});
+  };
+  const [pushOn, setPushOn] = useState(false);
+  const handleEnablePush = async () => {
+    try {
+      const { token, platform } = await enablePush({
+        onMessage: ({ title, body, tab, open }) => {
+          if (open && tab) { setCurrentTab(tab); return; }
+          notify(`${title || 'Aviso'}${body ? `: ${body}` : ''}`);
+        }
+      });
+      await actions.registerPushToken(token, { platform });
+      setPushOn(true);
+      notify('Listo: vas a recibir las notificaciones en este dispositivo.');
+    } catch (e) { notify(e.message, 'error'); }
+  };
+  // Tocar una notificación push abre la pantalla correspondiente.
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return undefined;
+    const onMsg = (e) => { if (e.data?.type === 'open-tab' && e.data.tab) setCurrentTab(e.data.tab); };
+    navigator.serviceWorker.addEventListener('message', onMsg);
+    return () => navigator.serviceWorker.removeEventListener('message', onMsg);
+  }, [setCurrentTab]);
+
+  // Avisos guardados + recordatorios calculados (cuota por vencer, morosos).
+  const bellItems = useMemo(() => {
+    const today = todayISO();
+    if (currentRole === 'student') {
+      const stored = viewState.scoped.notifications || [];
+      const derived = (viewState.scoped.payments || [])
+        .filter(p => p.dueDate && p.status !== 'paid' && p.status !== 'waived' && daysUntil(p.dueDate, today) <= 3)
+        .filter(p => !stored.some(n => n.id === `pay-soon-${p.id}` || n.id === `pay-today-${p.id}` || n.id === `pay-overdue-${p.id}`))
+        .map(p => {
+          const d = daysUntil(p.dueDate, today);
+          return { id: `calc-pay-${p.id}`, derived: true, read: false, tab: 'payments', kind: 'payment',
+            title: d < 0 ? 'Tenés una cuota vencida' : d === 0 ? 'Hoy vence tu cuota' : `Tu cuota vence en ${d} ${d === 1 ? 'día' : 'días'}`,
+            body: `${p.monthPeriod}: $${Number(p.amount || 0).toLocaleString('es-AR')}`, createdAt: `${today}T23:59:59.000Z`, hideTime: true };
+        });
+      return [...derived, ...stored].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')).slice(0, 40);
+    }
+    const stored = (viewState.notifications || []).filter(n => n.studentId === COACH_INBOX);
+    return [...stored].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')).slice(0, 40);
+  }, [viewState, currentRole]);
+  const markNotifications = (list) => {
+    const docs = list.filter(n => !n.derived && !n.read).map(({ derived, ...n }) => ({ ...n, read: true })); // eslint-disable-line no-unused-vars
+    if (docs.length) run(() => actions.upsert('notifications', docs));
+  };
+  const openNotification = (n) => {
+    markNotifications([n]);
+    if (n.refStudentId && currentRole === 'coach') setActiveStudentId(n.refStudentId);
+    if (n.tab) setCurrentTab(n.tab);
+  };
+
+  // ---------------------------------------------------------------- Mensajes, fotos y clases
+  const handleSendMessage = (msg) => run(async () => {
+    await actions.upsert('messages', msg);
+    const st = state.students.find(x => x.id === msg.studentId);
+    if (msg.from === 'student') localNotify({ studentId: COACH_INBOX, title: `Mensaje de ${st?.name || 'un alumno'}`, body: msg.text || '📷 Foto', tab: 'messages', kind: 'message', refStudentId: msg.studentId });
+    else localNotify({ studentId: msg.studentId, title: `Mensaje de ${state.coach?.name || 'tu profe'}`, body: msg.text || '📷 Foto', tab: 'messages', kind: 'message' });
+  });
+  const handleMarkMessagesRead = (msgs) => run(() => actions.upsert('messages', msgs));
+  const handleSavePhotoSet = (doc) => run(() => actions.upsert('progressPhotos', doc), 'Foto guardada');
+  const handleDeletePhotoSet = (id) => run(() => actions.remove('progressPhotos', id), 'Fotos borradas');
+  const handleSaveClass = (c) => run(() => actions.upsert('classes', c), 'Clase guardada');
+  const handleDeleteClass = (id) => run(async () => {
+    await actions.remove('classes', id);
+    const related = state.bookings.filter(b => b.classId === id);
+    for (const b of related) await actions.remove('bookings', b.id);
+  }, 'Clase eliminada');
+  const handleBook = (b) => run(async () => {
+    const cls = state.classes.find(c => c.id === b.classId);
+    const taken = state.bookings.filter(x => x.classId === b.classId && x.date === b.date).length;
+    if (mode === 'local' && cls && taken >= cls.capacity) throw new Error('La clase ya está completa.');
+    await actions.upsert('bookings', b);
+  }, 'Lugar reservado');
+  const handleCancelBooking = (b) => run(() => actions.remove('bookings', b.id), 'Reserva cancelada');
+  const handleUpdateStaff = (m) => run(() => actions.upsert('staff', m), m.active === false ? 'Ayudante desactivado' : 'Ayudante reactivado');
 
   // ---------------------------------------------------------------- Biblioteca de ejercicios
   const handleSaveExercise = (ex) => run(() => actions.upsert('exercises', ex), 'Ejercicio guardado');
@@ -296,7 +393,11 @@ function MainApp({ data }) {
 
   const handleUpdateStudent = (input) => run(async () => {
     // "access" se calcula en pantalla: no se guarda.
-    const { access, ...s } = input; // eslint-disable-line no-unused-vars
+    const { access, ...rest } = input; // eslint-disable-line no-unused-vars
+    const prevSt = state.students.find(x => x.id === rest.id);
+    // Fecha de baja (para el panel de caja) y de vuelta a activo.
+    const s = rest.status === 'inactive' && prevSt?.status !== 'inactive' ? { ...rest, inactiveAt: todayISO() }
+      : rest.status !== 'inactive' && prevSt?.status === 'inactive' ? { ...rest, inactiveAt: null } : rest;
     await actions.upsert('students', s);
     // Si cambió el nombre, se actualiza en sus cuotas pendientes.
     const pend = state.payments.filter(p => p.studentId === s.id && p.status !== 'paid' && p.studentName !== s.name);
@@ -304,16 +405,22 @@ function MainApp({ data }) {
   }, 'Alumno actualizado');
 
   // ---------------------------------------------------------------- Seguimiento
-  const handleAddMeasurement = (m) => run(() => actions.upsert('anthropometry', { id: newId('anth'), studentId: activeStudentId, ...m }), 'Medidas guardadas');
+  const handleAddMeasurement = (m) => run(() => actions.upsert('anthropometry', { id: newId('anth'), studentId: activeStudentId, date: todayISO(), ...m }), 'Medidas guardadas');
   const handleAddStrengthLog = (l) => run(() => actions.upsert('strengthProgression', { id: newId('str'), studentId: activeStudentId, ...l }), 'Registro de fuerza guardado');
   const handleAddWeight = (w) => run(() => actions.upsert('weightHistory', { id: newId('wt'), studentId: w.studentId || activeStudentId, ...w }), 'Peso registrado');
   const handleUpdateRecord = (col, rec, msg = 'Cambios guardados') => run(() => actions.upsert(col, rec), msg);
   const handleDeleteRecord = (col, id, msg = 'Registro eliminado') => run(() => actions.remove(col, id), msg);
 
-  const handleAddSubmission = (sub) => run(() => actions.upsert('techniqueSubmissions', sub), 'Video enviado al profe');
+  const handleAddSubmission = (sub) => run(async () => {
+    await actions.upsert('techniqueSubmissions', sub);
+    localNotify({ studentId: COACH_INBOX, title: 'Video nuevo para corregir', body: `${state.students.find(x => x.id === sub.studentId)?.name || 'Un alumno'} mandó "${sub.exerciseName || 'un ejercicio'}".`, tab: 'feedback', kind: 'submission', refStudentId: sub.studentId });
+  }, 'Video enviado al profe');
   const handleReviewSubmission = (subId, review) => run(async () => {
     const sub = state.techniqueSubmissions.find(s => s.id === subId);
-    if (sub) await actions.upsert('techniqueSubmissions', { ...sub, ...review });
+    if (sub) {
+      await actions.upsert('techniqueSubmissions', { ...sub, ...review });
+      if (sub.status !== 'reviewed' && review.status === 'reviewed') localNotify({ studentId: sub.studentId, title: 'Tu profe corrigió tu video', body: `${sub.exerciseName || 'Ejercicio'}: ${review.rating || 'revisado'}.`, tab: 'feedback', kind: 'review' });
+    }
   }, 'Corrección guardada');
 
   const handleUpdateHabits = (patch) => {
@@ -325,7 +432,12 @@ function MainApp({ data }) {
   const handleSaveWorkoutSession = (session) => run(() => actions.upsert('workoutLogs', { ...session, studentId: activeStudentId }), 'Sesión guardada');
 
   // ---------------------------------------------------------------- Rutinas y plantillas
-  const handleSaveMesocycle = (meso) => run(() => actions.upsert('mesocycles', { ...meso, studentId: meso.studentId || activeStudentId }), 'Rutina guardada');
+  const handleSaveMesocycle = (meso) => run(async () => {
+    const isNew = !state.mesocycles.some(m => m.id === meso.id);
+    const sid = meso.studentId || activeStudentId;
+    await actions.upsert('mesocycles', { ...meso, studentId: sid, createdAt: meso.createdAt || todayISO() });
+    if (isNew) localNotify({ studentId: sid, title: 'Tenés una rutina nueva', body: `${meso.name}. Entrá para ver los ejercicios.`, tab: 'routines', kind: 'routine' });
+  }, 'Rutina guardada');
   const handleDeleteMesocycle = (id) => run(() => actions.remove('mesocycles', id), 'Mesociclo eliminado');
   const handleSaveTemplate = (tmpl) => run(() => actions.upsert('routineTemplates', tmpl), 'Plantilla guardada');
   const handleDeleteTemplate = (id) => run(() => actions.remove('routineTemplates', id), 'Plantilla eliminada');
@@ -334,6 +446,7 @@ function MainApp({ data }) {
     const template = state.routineTemplates.find(t => t.id === templateId);
     const student = state.students.find(s => s.id === studentId);
     if (!template) return Promise.resolve(false);
+    localNotify({ studentId, title: 'Tenés una rutina nueva', body: `${mesoName}. Entrá para ver los ejercicios.`, tab: 'routines', kind: 'routine' });
     return run(() => actions.upsert('mesocycles', {
       id: newId('meso'),
       name: mesoName,
@@ -386,6 +499,8 @@ function MainApp({ data }) {
         user={data.user}
         onSignOut={isCloud ? () => data.auth.signOut() : null}
         onExitDemo={mode === 'local' && data.cloudAvailable ? data.exitDemo : null}
+        bell={<NotificationBell items={bellItems} onOpenItem={openNotification} onMarkAllRead={() => markNotifications(bellItems)}
+          onEnablePush={handleEnablePush} pushEnabled={pushOn} />}
       />
 
       {data.storageWarning && (
@@ -407,6 +522,7 @@ function MainApp({ data }) {
         </div>
 
         <main id="contenido" tabIndex={-1} className="flex-1 min-w-0 p-3.5 sm:p-6 lg:p-8 overflow-y-auto pb-24 md:pb-8 focus:outline-none">
+          <ErrorBoundary resetKey={currentTab}>
           {isLockedOut ? (
             <LockScreen access={viewState.activeAccess} coach={viewState.coach} onGoToPayments={() => setCurrentTab('payments')} />
           ) : (<>
@@ -464,29 +580,49 @@ function MainApp({ data }) {
             <VideoLibraryView appState={viewState} setSelectedVideo={setSelectedVideo} currentRole={currentRole} mode={mode}
               onSaveVideo={handleSaveVideo} onDeleteVideo={handleDeleteVideo} uploadVideo={actions.uploadLibraryVideo} notify={notify} />
           )}
-          {currentTab === 'payments' && (
+          {currentTab === 'payments' && !isAssistant && (
             <PaymentsView appState={viewState} onUpdatePayment={handleUpdatePayment} onAddPayment={handleAddPayment}
               onDeletePayment={handleDeletePayment}
               onUpdateCoachInfo={handleUpdateCoachInfo} currentRole={currentRole} mode={mode}
               mercadoPagoLink={actions.mercadoPagoLink} notify={notify} />
           )}
-          {currentTab === 'settings' && currentRole === 'coach' && (
+          {currentTab === 'settings' && currentRole === 'coach' && !isAssistant && (
             <SettingsView appState={viewState} mode={mode} onUpdateCoach={handleUpdateCoachInfo}
               onSavePlan={handleSavePlan} onDeletePlan={handleDeletePlan}
               connectMercadoPago={actions.connectMercadoPago} disconnectMercadoPago={() => actions.disconnectMP()}
               uploadPhoto={actions.uploadProfilePhoto} notify={notify} />
           )}
+          {currentTab === 'messages' && (
+            <MessagesView appState={viewState} currentRole={currentRole} onSend={handleSendMessage} onMarkRead={handleMarkMessagesRead}
+              onSelectStudent={setActiveStudentId} uploadFile={actions.uploadFile} notify={notify}
+              authorName={currentRole === 'coach' ? (isAssistant ? (data.user?.email || 'Equipo') : state.coach?.name) : viewState.activeStudent?.name} />
+          )}
+          {currentTab === 'calendar' && (
+            <CalendarView appState={viewState} currentRole={currentRole} setCurrentTab={setCurrentTab} />
+          )}
+          {currentTab === 'photos' && (
+            <ProgressPhotosView key={activeStudentId} appState={viewState} currentRole={currentRole} uploadFile={actions.uploadFile}
+              onSave={handleSavePhotoSet} onDelete={handleDeletePhotoSet} deleteFile={actions.deleteFile} notify={notify} />
+          )}
+          {currentTab === 'classes' && (
+            <ClassesView appState={viewState} currentRole={currentRole} mode={mode} onSaveClass={handleSaveClass} onDeleteClass={handleDeleteClass}
+              onBook={handleBook} onCancelBooking={handleCancelBooking} />
+          )}
+          {currentTab === 'business' && currentRole === 'coach' && !isAssistant && (
+            <BusinessView appState={viewState} onUpdateCoach={handleUpdateCoachInfo} notify={notify}
+              onOpenStudent={(id) => { setActiveStudentId(id); setCurrentTab('payments'); }} />
+          )}
           {currentTab === 'exercises' && (
             <ExercisesView appState={viewState} currentRole={currentRole} setSelectedVideo={setSelectedVideo}
               onSaveExercise={handleSaveExercise} onDeleteExercise={handleDeleteExercise} />
           )}
-          {currentTab === 'customize' && currentRole === 'coach' && (
+          {currentTab === 'customize' && currentRole === 'coach' && !isAssistant && (
             <CustomizeView appState={viewState} onUpdateCoach={handleUpdateCoachInfo} uploadLogo={actions.uploadLogo}
               onPreviewBranding={setPreviewBranding} onApplyHabitDefaults={handleApplyHabitDefaults} notify={notify} />
           )}
-          {currentTab === 'users' && currentRole === 'coach' && (
+          {currentTab === 'users' && currentRole === 'coach' && !isAssistant && (
             <UsersView appState={viewState} mode={mode} onUpdateStudent={handleUpdateStudent}
-              createInvite={actions.createInvite} notify={notify}
+              createInvite={actions.createInvite} notify={notify} createStaffInvite={actions.createStaffInvite} onUpdateStaff={handleUpdateStaff}
               onOpenStudent={(id) => { setActiveStudentId(id); setCurrentTab('students'); }} />
           )}
           {currentTab === 'profile' && currentRole === 'student' && (
@@ -495,6 +631,7 @@ function MainApp({ data }) {
               onSignOut={isCloud ? () => data.auth.signOut() : null} notify={notify} />
           )}
           </>)}
+          </ErrorBoundary>
         </main>
       </div>
 

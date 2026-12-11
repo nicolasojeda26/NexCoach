@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import LegalLinks from '../components/LegalLinks';
 import { Settings, UserCircle2, Landmark, Lock, Zap, Layers, Plus, Edit2, CheckCircle2, Camera, Loader2, Unlink } from 'lucide-react';
 import EditRecordModal from '../components/EditRecordModal';
 import Avatar from '../components/Avatar';
@@ -267,6 +268,7 @@ export default function SettingsView({ appState, mode, onUpdateCoach, onSavePlan
           onClose={() => setPlanEdit(null)}
         />
       )}
+      <LegalLinks className="pt-2" />
     </div>
   );
 }

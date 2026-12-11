@@ -64,7 +64,27 @@ El token del profe dura 180 días; el servidor lo renueva solo todas las noches.
 - El alumno bloqueado solo ve *Mi Cuota* y *Mi Perfil*; las reglas del servidor
   le impiden leer rutinas y videos aunque modifique la app.
 
-## 4. Pruebas automáticas
+## 4. Notificaciones
+
+- Las notificaciones aparecen siempre en la campanita de la app. Para que lleguen también al celular con la app cerrada:
+  - **Web / PWA:** Firebase Console → Cloud Messaging → *Certificados push web* → generar par de claves y cargar la clave pública en `VITE_FIREBASE_VAPID_KEY` (también en Vercel).
+  - **APK Android:** ver `docs/GOOGLE_PLAY.md` (archivo `google-services.json` y `VITE_ANDROID_PUSH=1`).
+- Cada persona las activa desde la campanita → "Activar notificaciones en este dispositivo".
+- El servidor avisa solo: cuota que vence en 3 días, el día del vencimiento y al día siguiente (10:00 hs), rutina nueva, video corregido, video nuevo para corregir, mensajes, y un resumen de morosos para el profe.
+
+## 5. Ayudantes
+
+En *Usuarios y accesos → Ayudantes* el profe genera un código. El ayudante crea su cuenta eligiendo "Ayudante". Ve alumnos, rutinas, seguimiento, mensajes y clases; nunca cuotas, caja ni configuración. El profe lo puede desactivar cuando quiera.
+
+## 6. Errores de la app
+
+Si la app falla en el celular de alguien, se guarda un reporte en la colección `errorReports` de Firestore (solo se lee desde la consola de Firebase).
+
+## 7. Revisión automática (GitHub Actions)
+
+`.github/workflows/ci.yml` corre en cada cambio: revisión de código (`npm run lint`), build, pruebas del servidor y de las reglas de seguridad.
+
+## 8. Pruebas automáticas
 
 ```bash
 npm test --prefix functions      # lógica de pagos, bloqueo y OAuth
