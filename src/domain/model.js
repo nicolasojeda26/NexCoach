@@ -1,6 +1,8 @@
 // Modelo de datos v2: todo lo que es "del alumno" lleva studentId.
 // migrateState() convierte cualquier estado anterior (o los datos semilla) al formato v2.
 import { todayISO, addDaysISO } from '../utils/helpers.js';
+import { sheetFromGrid, presetSheet } from './sheets.js';
+import { DEMO_SHEET_ROUTINE } from '../data/demoSheet.js';
 
 export const STATE_VERSION = 2;
 
@@ -8,14 +10,15 @@ export const STATE_VERSION = 2;
 export const COLLECTIONS = [
   'students', 'plans', 'payments', 'mesocycles', 'routineTemplates', 'techniqueSubmissions',
   'workoutLogs', 'anthropometry', 'strengthProgression', 'weightHistory', 'habits', 'videoLibrary',
-  'exercises', 'progressPhotos', 'messages', 'notifications', 'classes', 'bookings', 'staff'
+  'exercises', 'progressPhotos', 'messages', 'notifications', 'classes', 'bookings', 'staff',
+  'sheets', 'sheetEntries'
 ];
 
 // Colecciones privadas de cada alumno (el alumno solo lee las suyas).
 export const STUDENT_SCOPED = [
   'payments', 'mesocycles', 'techniqueSubmissions', 'workoutLogs',
   'anthropometry', 'strengthProgression', 'weightHistory', 'habits',
-  'progressPhotos', 'messages', 'notifications', 'bookings'
+  'progressPhotos', 'messages', 'notifications', 'bookings', 'sheets', 'sheetEntries'
 ];
 
 // Destinatario de los avisos dirigidos al profe (los del alumno llevan su studentId).
@@ -167,7 +170,9 @@ export function migrateState(raw, { seedDemo = false } = {}) {
     notifications: src.notifications || [],
     classes: Array.isArray(src.classes) ? src.classes : [],
     bookings: src.bookings || [],
-    staff: src.staff || []
+    staff: src.staff || [],
+    sheets: Array.isArray(src.sheets) ? src.sheets : [],
+    sheetEntries: src.sheetEntries || []
   };
 
   // Plantillas: ahora guardan su estructura de días. Las viejas toman la del primer mesociclo.
@@ -212,6 +217,14 @@ export function migrateState(raw, { seedDemo = false } = {}) {
     out.exercises = exercisesFromRoutines([...out.mesocycles, ...out.routineTemplates]);
   }
 
+  // Planilla de ejemplo para la demo (como la que usa el profe en Google Sheets).
+  if (!Array.isArray(src.sheets) && seedDemo && primaryId) {
+    out.sheets = [
+      { ...sheetFromGrid({ title: DEMO_SHEET_ROUTINE.title, studentId: primaryId, grid: DEMO_SHEET_ROUTINE.grid, widths: DEMO_SHEET_ROUTINE.widths }), id: 'sheet-demo-1', order: 1 },
+      { ...presetSheet('log', primaryId), id: 'sheet-demo-2', order: 2 }
+    ];
+  }
+
   // Clases grupales de ejemplo (solo cuando el estado no las tenía: demo o datos viejos del navegador).
   if (!Array.isArray(src.classes)) out.classes = demoClasses();
   if (seedDemo && !out.messages.length && primaryId) {
@@ -245,6 +258,8 @@ export function scopeToStudent(state, studentId) {
     messages: byStudent(state.messages).sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || '')),
     notifications: byStudent(state.notifications),
     bookings: byStudent(state.bookings),
+    sheets: byStudent(state.sheets).sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || (a.createdAt || '').localeCompare(b.createdAt || '')),
+    sheetEntries: byStudent(state.sheetEntries),
     habits: (state.habits || []).find(h => h.studentId === studentId) || null
   };
 }

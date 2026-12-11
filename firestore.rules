@@ -223,6 +223,21 @@ service cloud.firestore {
         allow delete: if isCoach(coachId) || (signedIn() && resource.data.uid == request.auth.uid);
       }
 
+      // Planillas libres del alumno (como Google Sheets). Las arma el profe o un ayudante.
+      match /sheets/{id} {
+        allow read: if isStaff(coachId) || (readsOwn(coachId) && hasAccess(coachId));
+        allow write: if isStaff(coachId);
+      }
+      // Lo que completa el alumno en las celdas marcadas (id = id de la planilla).
+      match /sheetEntries/{sheetId} {
+        allow read: if isStaff(coachId) || readsOwn(coachId);
+        allow create, update: if isStaff(coachId) || (writesOwn(coachId) && hasAccess(coachId)
+          && request.resource.data.sheetId == sheetId
+          && request.resource.data.keys().hasOnly(['id', 'studentId', 'sheetId', 'values', 'updatedAt'])
+          && get(/databases/$(database)/documents/coaches/$(coachId)/sheets/$(sheetId)).data.studentId == myStudentId());
+        allow delete: if isStaff(coachId);
+      }
+
       // Reservas de clases (id = clase_fecha_alumno). El alumno reserva si hay lugar y cancela la suya.
       match /bookings/{id} {
         allow read: if isStaff(coachId) || readsOwn(coachId);

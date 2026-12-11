@@ -54,6 +54,7 @@ export const MODULES = [
   { id: 'dashboard', label: 'Dashboard', studentLabel: 'Inicio', short: 'Inicio', icon: 'LayoutDashboard', roles: ['coach', 'student'], locked: true },
   { id: 'workout', label: 'Entrenar Hoy', short: 'Entrenar', icon: 'Dumbbell', roles: ['coach', 'student'], highlight: true },
   { id: 'routines', label: 'Rutinas & Mesociclos', studentLabel: 'Mi Rutina', short: 'Rutina', icon: 'CalendarDays', roles: ['coach', 'student'] },
+  { id: 'sheets', label: 'Planillas', studentLabel: 'Mi Planilla', short: 'Planilla', icon: 'Table', roles: ['coach', 'student'] },
   { id: 'feedback', label: 'Corrección de Video', short: 'Técnica', icon: 'MessageSquare', roles: ['coach', 'student'] },
   { id: 'messages', label: 'Mensajes', short: 'Mensajes', icon: 'MessageCircle', roles: ['coach', 'student'] },
   { id: 'calendar', label: 'Calendario', short: 'Agenda', icon: 'CalendarCheck', roles: ['coach', 'student'] },
@@ -83,7 +84,7 @@ export const EXTRA_FEATURES = [
 // Atajos de la barra inferior del celular por defecto (el resto va a "Más").
 const DEFAULT_PINNED = {
   coach: ['dashboard', 'feedback', 'routines', 'payments'],
-  student: ['workout', 'routines', 'habits', 'payments']
+  student: ['workout', 'sheets', 'routines', 'payments']
 };
 
 // Configuración de módulos del profe: { [id]: { enabled, label, order, pinned } }.

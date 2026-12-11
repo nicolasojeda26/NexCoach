@@ -27,6 +27,7 @@ const mp = require('./mp');
 const { computeAccess, missingMonthlyCharges } = require('./access');
 const { COACH_INBOX, dueReminders, coachOverdueSummary, messageNotice } = require('./notify');
 const { getMessaging } = require('firebase-admin/messaging');
+const sheetImport = require('./sheetImport');
 
 initializeApp();
 const db = getFirestore();
@@ -251,6 +252,12 @@ exports.onMesocycleCreated = onDocumentCreated({ region: REGION, document: 'coac
   await notify(event.params.coachId, { studentId: meso.studentId, title: 'Tenés una rutina nueva', body: `${meso.name}. Entrá para ver los ejercicios.`, tab: 'routines', kind: 'routine' });
 });
 
+exports.onSheetCreated = onDocumentCreated({ region: REGION, document: 'coaches/{coachId}/sheets/{id}' }, async (event) => {
+  const sh = event.data?.data();
+  if (!sh?.studentId || sh.studentId === '__template__') return;
+  await notify(event.params.coachId, { studentId: sh.studentId, title: 'Tu profe te cargó una planilla', body: sh.title || 'Planilla nueva', tab: 'sheets', kind: 'sheet' });
+});
+
 // Lugares ocupados de cada clase por fecha (los alumnos no pueden contar las reservas de otros).
 exports.onBookingWritten = onDocumentWritten({ region: REGION, document: 'coaches/{coachId}/bookings/{id}' }, async (event) => {
   const b = event.data?.after?.data() || event.data?.before?.data();
@@ -258,6 +265,37 @@ exports.onBookingWritten = onDocumentWritten({ region: REGION, document: 'coache
   const { coachId } = event.params;
   const snap = await db.collection(`coaches/${coachId}/bookings`).where('classId', '==', b.classId).where('date', '==', b.date).get();
   await db.doc(`coaches/${coachId}/classes/${b.classId}`).set({ taken: { [b.date]: snap.size } }, { merge: true });
+});
+
+// ---------------------------------------------------------------- Importar planilla de Google Sheets
+// El profe pega el link de una planilla compartida "con el enlace" y se trae todas las pestañas.
+exports.importGoogleSheet = onCall({ region: REGION, timeoutSeconds: 120, memory: '512MiB' }, async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError('unauthenticated', 'Iniciá sesión.');
+  const prof = (await db.doc(`users/${uid}`).get()).data();
+  if (!prof || !['coach', 'assistant'].includes(prof.role)) throw new HttpsError('permission-denied', 'Solo el profe puede importar planillas.');
+  const id = sheetImport.extractId(request.data?.url);
+  if (!id) throw new HttpsError('invalid-argument', 'El link no parece de una planilla de Google.');
+  const base = `https://docs.google.com/spreadsheets/d/${id}`;
+  const get = async (url) => {
+    const r = await fetch(url, { redirect: 'follow', headers: { 'Accept-Language': 'es-AR,es' } });
+    if (!r.ok) throw new HttpsError('failed-precondition', 'No se pudo abrir la planilla. Compartila como "Cualquier persona con el enlace puede ver".');
+    const html = await r.text();
+    if (/accounts\.google\.com\/ServiceLogin|signin\/identifier/.test(r.url + html.slice(0, 3000))) {
+      throw new HttpsError('failed-precondition', 'La planilla es privada. Compartila como "Cualquier persona con el enlace puede ver" y probá de nuevo.');
+    }
+    return html;
+  };
+  const main = await get(`${base}/htmlview`);
+  const tabs = sheetImport.parseTabs(main).slice(0, 20);
+  if (!tabs.length) throw new HttpsError('failed-precondition', 'No se encontraron pestañas. ¿La planilla está compartida con el enlace?');
+  const out = [];
+  for (const t of tabs) {
+    const html = await get(`${base}/htmlview/sheet?headers=true&gid=${t.gid}`);
+    const grid = sheetImport.parseSheetTable(html);
+    out.push({ title: t.name, ...grid });
+  }
+  return { title: sheetImport.parseDocTitle(main), tabs: out };
 });
 
 // ---------------------------------------------------------------- Conectar Mercado Pago (OAuth)

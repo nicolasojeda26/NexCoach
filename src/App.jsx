@@ -38,6 +38,8 @@ import MessagesView from './views/MessagesView';
 import ProgressPhotosView from './views/ProgressPhotosView';
 import ClassesView from './views/ClassesView';
 import BusinessView from './views/BusinessView';
+import SheetsView from './views/SheetsView';
+import { SHEET_TEMPLATE_OWNER } from './domain/sheets';
 import NotificationBell from './components/NotificationBell';
 import ErrorBoundary from './components/ErrorBoundary';
 import { enablePush } from './platform/push';
@@ -52,7 +54,7 @@ import { computeProgress } from './domain/progress';
 import { resolveHabits } from './domain/habits';
 import { effectiveStatus, periodKey, todayISO, monthLabel, addMonthsISO } from './utils/helpers';
 
-const STUDENT_TABS = new Set(['dashboard', 'workout', 'routines', 'feedback', 'messages', 'calendar', 'classes', 'habits', 'anthropometry', 'strength', 'photos', 'videos', 'exercises', 'payments', 'profile']);
+const STUDENT_TABS = new Set(['dashboard', 'workout', 'sheets', 'routines', 'feedback', 'messages', 'calendar', 'classes', 'habits', 'anthropometry', 'strength', 'photos', 'videos', 'exercises', 'payments', 'profile']);
 const COACH_ONLY_TABS = ['templates', 'students', 'users', 'settings', 'customize', 'business'];
 const daysUntil = (iso, today) => Math.round((Date.parse(`${iso}T12:00:00`) - Date.parse(`${today}T12:00:00`)) / 864e5);
 
@@ -347,6 +349,19 @@ function MainApp({ data }) {
     await actions.upsert('bookings', b);
   }, 'Lugar reservado');
   const handleCancelBooking = (b) => run(() => actions.remove('bookings', b.id), 'Reserva cancelada');
+  // Planillas
+  const handleSaveSheet = (sh) => {
+    const isNew = !state.sheets.some(x => x.id === sh.id);
+    return run(async () => {
+      await actions.upsert('sheets', sh);
+      if (isNew && sh.studentId && sh.studentId !== SHEET_TEMPLATE_OWNER) localNotify({ studentId: sh.studentId, title: 'Tu profe te cargó una planilla', body: sh.title, tab: 'sheets', kind: 'sheet' });
+    });
+  };
+  const handleDeleteSheet = (id) => run(async () => {
+    await actions.remove('sheets', id);
+    if (state.sheetEntries.some(e => e.id === id)) await actions.remove('sheetEntries', id);
+  }, 'Pestaña borrada');
+  const handleSaveEntries = (doc) => run(() => actions.upsert('sheetEntries', doc));
   const handleUpdateStaff = (m) => run(() => actions.upsert('staff', m), m.active === false ? 'Ayudante desactivado' : 'Ayudante reactivado');
 
   // ---------------------------------------------------------------- Biblioteca de ejercicios
@@ -591,6 +606,11 @@ function MainApp({ data }) {
               onSavePlan={handleSavePlan} onDeletePlan={handleDeletePlan}
               connectMercadoPago={actions.connectMercadoPago} disconnectMercadoPago={() => actions.disconnectMP()}
               uploadPhoto={actions.uploadProfilePhoto} notify={notify} />
+          )}
+          {currentTab === 'sheets' && (
+            <SheetsView key={activeStudentId} appState={viewState} currentRole={currentRole} onSaveSheet={handleSaveSheet}
+              onDeleteSheet={handleDeleteSheet} onSaveEntries={handleSaveEntries} importGoogleSheet={actions.importGoogleSheet}
+              setSelectedVideo={setSelectedVideo} notify={notify} />
           )}
           {currentTab === 'messages' && (
             <MessagesView appState={viewState} currentRole={currentRole} onSend={handleSendMessage} onMarkRead={handleMarkMessagesRead}

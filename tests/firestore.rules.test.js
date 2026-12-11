@@ -329,3 +329,26 @@ test('dispositivos para push y reportes de errores', async () => {
   await assertFails(getDoc(doc(db, 'errorReports/e1')));
   await assertFails(setDoc(doc(db, 'errorReports/e2'), { uid: 'otro', message: 'x' }));
 });
+
+test('planillas: el alumno ve las suyas y completa solo sus celdas; no edita la planilla', async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, 'coaches/coach-1/sheets/sh-a'), { studentId: 'std-a', title: 'Rutina', cols: [], rows: [] });
+    await setDoc(doc(db, 'coaches/coach-1/sheets/sh-b'), { studentId: 'std-b', title: 'Otra', cols: [], rows: [] });
+    await setDoc(doc(db, 'coaches/coach-1/sheets/sh-t'), { studentId: '__template__', title: 'Plantilla', cols: [], rows: [] });
+  });
+  const db = as('alu-a');
+  await assertSucceeds(getDoc(doc(db, 'coaches/coach-1/sheets/sh-a')));
+  await assertFails(getDoc(doc(db, 'coaches/coach-1/sheets/sh-b')));
+  await assertFails(getDoc(doc(db, 'coaches/coach-1/sheets/sh-t')));
+  await assertFails(updateDoc(doc(db, 'coaches/coach-1/sheets/sh-a'), { title: 'Mía' }));
+  await assertSucceeds(setDoc(doc(db, 'coaches/coach-1/sheetEntries/sh-a'), { id: 'sh-a', studentId: 'std-a', sheetId: 'sh-a', values: { 'r1:c1': '55' }, updatedAt: 'x' }));
+  await assertFails(setDoc(doc(db, 'coaches/coach-1/sheetEntries/sh-b'), { id: 'sh-b', studentId: 'std-a', sheetId: 'sh-b', values: {}, updatedAt: 'x' }));
+  await assertFails(setDoc(doc(db, 'coaches/coach-1/sheetEntries/sh-a'), { id: 'sh-a', studentId: 'std-a', sheetId: 'sh-a', values: {}, extra: 1 }));
+  await assertSucceeds(setDoc(doc(as(COACH), 'coaches/coach-1/sheets/sh-new'), { studentId: 'std-a', title: 'Nueva', cols: [], rows: [] }));
+  // Bloqueado por cuota: no ve la planilla
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'coaches/coach-1/students/std-a'), { name: 'Ana', blocked: true });
+  });
+  await assertFails(getDoc(doc(as('alu-a'), 'coaches/coach-1/sheets/sh-a')));
+});
