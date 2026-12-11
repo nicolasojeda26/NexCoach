@@ -73,6 +73,16 @@ Desde **Personalizar App** el profe adapta todo sin tocar código:
 
 Cada alumno, desde **Mi perfil**, elige tema, tamaño de letra, kilos o libras y qué ve en su inicio.
 
+## 📋 Planillas (como Google Sheets)
+
+Cada alumno puede tener planillas libres con pestañas, igual que las de Google Sheets que ya usa el profe:
+- Escribir en cualquier celda, negrita, cursiva, colores de fondo y de texto, alineación, combinar celdas, agregar/borrar filas y columnas, deshacer.
+- **Links** en las celdas: los de YouTube se abren dentro de la app.
+- **Celdas que completa el alumno** (por ejemplo, tiempo y cansancio de cada día).
+- **Importar de Google Sheets** pegando el link (la planilla tiene que estar compartida "con el enlace"): trae todas las pestañas con colores y links.
+- **Pegar** un rango copiado de Google Sheets o Excel.
+- Modelos (rutina semanal, tiempo y cansancio), plantillas propias, duplicar y copiar a otro alumno.
+
 ## ⚙️ Puesta en marcha
 
 Firebase, Mercado Pago y bloqueo por cuota: ver [`CONFIGURACION.md`](CONFIGURACION.md). App Android: ver [`ANDROID.md`](ANDROID.md).

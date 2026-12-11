@@ -1,14 +1,14 @@
 import {
   LayoutDashboard, Users, CalendarDays, Dumbbell, Ruler, TrendingUp, Video, CreditCard,
   MessageSquare, Droplets, Layers, Settings, ShieldCheck, UserCircle2, BookOpen, Palette,
-  MessageCircle, CalendarCheck, CalendarClock, Camera, BarChart3
+  MessageCircle, CalendarCheck, CalendarClock, Camera, BarChart3, Table
 } from 'lucide-react';
 
 // Íconos de cada sección (los nombres están en src/domain/custom.js → MODULES).
 export const NAV_ICONS = {
   LayoutDashboard, Users, CalendarDays, Dumbbell, Ruler, TrendingUp, Video, CreditCard,
   MessageSquare, Droplets, Layers, Settings, ShieldCheck, UserCircle2, BookOpen, Palette,
-  MessageCircle, CalendarCheck, CalendarClock, Camera, BarChart3
+  MessageCircle, CalendarCheck, CalendarClock, Camera, BarChart3, Table
 };
 
 // Contadores que se muestran al lado de cada sección.

@@ -6,7 +6,8 @@ import {
   updateCoachDoc, uploadStudentFile, createInvite as fbCreateInvite, createMercadoPagoLink,
   signIn, signOut, signUpCoach, signUpStudent, resetPassword, createCoachSpace,
   uploadLibraryFile, uploadCoachPhoto, deleteStorageFile, startMercadoPagoConnect, disconnectMercadoPago,
-  updateOwnStudentProfile, signUpAssistant, createStaffInvite as fbCreateStaffInvite, savePushToken
+  updateOwnStudentProfile, signUpAssistant, createStaffInvite as fbCreateStaffInvite, savePushToken,
+  importGoogleSheet as fbImportGoogleSheet
 } from '../services/firebase';
 import { compressImage, fileToDataURL, MAX_VIDEO_MB } from '../utils/media';
 
@@ -201,6 +202,11 @@ export function useAppData() {
     return fbCreateStaffInvite(coachId, name);
   }, [mode, coachId]);
 
+  const importGoogleSheet = useCallback(async (url) => {
+    if (mode !== 'cloud') throw new Error('Importar por link funciona con la app en la nube. En la demo, copiá las celdas en Google Sheets y pegalas en la planilla.');
+    return fbImportGoogleSheet(url);
+  }, [mode]);
+
   const registerPushToken = useCallback(async (token, meta) => {
     if (mode !== 'cloud' || !token) return;
     await savePushToken(coachId, token, { uid: user?.uid, studentId: profile?.studentId || null, role: profile?.role, ...meta });
@@ -209,10 +215,10 @@ export function useAppData() {
   const actions = useMemo(() => ({
     upsert, remove, updateCoach, reset, uploadFile, createInvite, mercadoPagoLink,
     uploadLibraryVideo, uploadProfilePhoto, uploadLogo, deleteFile, connectMercadoPago, disconnectMP, updateOwnProfile,
-    createStaffInvite, registerPushToken
+    createStaffInvite, registerPushToken, importGoogleSheet
   }), [upsert, remove, updateCoach, reset, uploadFile, createInvite, mercadoPagoLink,
     uploadLibraryVideo, uploadProfilePhoto, uploadLogo, deleteFile, connectMercadoPago, disconnectMP, updateOwnProfile,
-    createStaffInvite, registerPushToken]);
+    createStaffInvite, registerPushToken, importGoogleSheet]);
 
   const auth = useMemo(() => ({
     signIn, signOut, signUpCoach, signUpStudent, signUpAssistant, resetPassword,

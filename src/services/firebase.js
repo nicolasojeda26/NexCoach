@@ -260,7 +260,7 @@ export async function subscribeState(profile, onState, onError) {
 
   // Contenido que el alumno bloqueado por cuota impaga no puede leer (las reglas lo rechazan):
   // se escucha solo mientras está habilitado y se vuelve a escuchar cuando paga.
-  const GATED = ['mesocycles', 'videoLibrary', 'exercises', 'classes'];
+  const GATED = ['mesocycles', 'videoLibrary', 'exercises', 'classes', 'sheets'];
   const gatedUnsubs = {};
   let lastBlocked = null;
   const listen = (col) => {
@@ -382,6 +382,13 @@ export async function startMercadoPagoConnect() {
 export async function disconnectMercadoPago() {
   const f = await loadFirebase();
   await f.httpsCallable(f.functions, 'mpDisconnect')({});
+}
+
+// Importa una planilla de Google Sheets compartida con el enlace (lo hace el servidor).
+export async function importGoogleSheet(url) {
+  const f = await loadFirebase();
+  const res = await f.httpsCallable(f.functions, 'importGoogleSheet', { timeout: 120000 })({ url });
+  return res.data; // { title, tabs: [{ title, cols: [{ width }], rows: [[cell]] }] }
 }
 
 // Datos que el alumno puede editar de su propia ficha.
