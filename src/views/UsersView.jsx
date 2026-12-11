@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Users, ShieldCheck, UserCheck, Lock, Unlock, Send, Search, MailCheck, UserX, Info } from 'lucide-react';
+import { Users, ShieldCheck, UserCheck, Lock, Unlock, Send, Search, MailCheck, UserX, Info, UserPlus, Dumbbell, Copy } from 'lucide-react';
 import Avatar from '../components/Avatar';
 import { computeAccess, ACCESS_LABELS } from '../domain/access';
 import { todayISO, formatDate } from '../utils/helpers';
@@ -7,10 +7,14 @@ import { openExternal } from '../platform/native';
 
 const ROLE_INFO = [
   { icon: ShieldCheck, title: 'Profe (administrador)', items: ['Alumnos, planes, rutinas y plantillas', 'Cobros, Mercado Pago y bloqueos', 'Videoteca, correcciones y reportes'] },
+  { icon: Dumbbell, title: 'Ayudante (otro entrenador)', items: ['Alumnos, rutinas, seguimiento y clases', 'Mensajes y correcciones de video', 'No ve cuotas, caja ni configuración'] },
   { icon: UserCheck, title: 'Alumno', items: ['Su rutina, entrenar y registrar cargas', 'Sus hábitos, fotos, videos y perfil', 'Su cuota: pagar y avisar el pago'] }
 ];
 
-export default function UsersView({ appState, mode, onUpdateStudent, createInvite, onOpenStudent, notify }) {
+export default function UsersView({ appState, mode, onUpdateStudent, createInvite, onOpenStudent, notify, createStaffInvite, onUpdateStaff }) {
+  const [staffName, setStaffName] = useState('');
+  const [staffCode, setStaffCode] = useState(null);
+  const staff = appState.staff || [];
   const [search, setSearch] = useState('');
   const [busyId, setBusyId] = useState(null);
   const today = todayISO();
@@ -61,7 +65,7 @@ export default function UsersView({ appState, mode, onUpdateStudent, createInvit
       </div>
 
       {/* Roles */}
-      <div className="grid sm:grid-cols-2 gap-3">
+      <div className="grid sm:grid-cols-3 gap-3">
         {ROLE_INFO.map(r => (
           <div key={r.title} className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800">
             <strong className="text-sm text-white flex items-center gap-2"><r.icon className="w-4 h-4 text-emerald-400" aria-hidden="true" />{r.title}</strong>
@@ -71,6 +75,55 @@ export default function UsersView({ appState, mode, onUpdateStudent, createInvit
           </div>
         ))}
       </div>
+      {/* Ayudantes */}
+      <section className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-3" data-testid="staff">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <strong className="text-sm text-white flex items-center gap-2"><Dumbbell className="w-4 h-4 text-emerald-400" aria-hidden="true" />Ayudantes ({staff.filter(x => x.active !== false && !x.pending).length})</strong>
+          <form className="flex gap-2" onSubmit={async (e) => {
+            e.preventDefault();
+            if (!staffName.trim()) return;
+            try {
+              const code = await createStaffInvite(staffName.trim());
+              setStaffCode({ code, name: staffName.trim() });
+              setStaffName('');
+            } catch (err) { notify(err.message, 'error'); }
+          }}>
+            <input value={staffName} onChange={(e) => setStaffName(e.target.value)} placeholder="Nombre del ayudante" aria-label="Nombre del ayudante"
+              className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white text-xs focus:outline-none focus:border-emerald-500" />
+            <button type="submit" className="flex items-center gap-1 px-3 py-2 rounded-xl bg-emerald-500 text-night text-xs font-black"><UserPlus className="w-3.5 h-3.5" aria-hidden="true" />Invitar ayudante</button>
+          </form>
+        </div>
+        {staffCode && (
+          <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-100 space-y-2" role="status">
+            <p>Código para <strong>{staffCode.name}</strong>: <span className="font-mono font-black tracking-widest text-white" data-testid="staff-code">{staffCode.code}</span>. Tiene que crear su cuenta como "Ayudante" con este código.</p>
+            <div className="flex gap-2">
+              <button onClick={() => openExternal(`https://wa.me/?text=${encodeURIComponent(`Hola ${staffCode.name}! Te sumo como ayudante en la app. Entrá a ${window.location.origin}/?staff=${staffCode.code} y creá tu cuenta con el código *${staffCode.code}*.`)}`)}
+                className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-500 text-night font-black"><Send className="w-3.5 h-3.5" aria-hidden="true" />Mandar por WhatsApp</button>
+              <button onClick={async () => { try { await navigator.clipboard.writeText(staffCode.code); notify('Código copiado'); } catch { /* nada */ } }}
+                className="flex items-center gap-1 px-3 py-1.5 rounded-lg border border-emerald-500/40 font-bold"><Copy className="w-3.5 h-3.5" aria-hidden="true" />Copiar</button>
+            </div>
+          </div>
+        )}
+        {staff.length > 0 ? (
+          <ul className="divide-y divide-slate-800">
+            {staff.map(m => (
+              <li key={m.id} className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span>
+                  <strong className="text-white">{m.name || m.email}</strong>
+                  <span className="block text-[11px] text-slate-400">{m.pending ? `Invitación enviada · código ${m.inviteCode}` : `${m.email || ''}${m.active === false ? ' · desactivado' : ' · activo'}`}</span>
+                </span>
+                {!m.pending && (
+                  <button onClick={() => onUpdateStaff({ ...m, active: m.active === false })}
+                    className={`px-3 py-1.5 rounded-lg border font-bold ${m.active === false ? 'border-emerald-500/40 text-emerald-300' : 'border-rose-500/40 text-rose-300'}`}>
+                    {m.active === false ? 'Reactivar' : 'Desactivar'}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : <p className="text-[11px] text-slate-500">Si trabajás con otro entrenador, invitalo: va a poder ver y armar rutinas de tus alumnos, sin acceso a la plata.</p>}
+      </section>
+
       {!isCloud && (
         <p className="flex items-start gap-2 text-[11px] text-slate-400 p-3 rounded-2xl border border-dashed border-slate-700">
           <Info className="w-4 h-4 shrink-0 text-slate-500" aria-hidden="true" />

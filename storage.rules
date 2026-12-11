@@ -6,9 +6,16 @@ service firebase.storage {
     function profile() {
       return firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data;
     }
-    function canAccess(coachId, sid) {
+    function isStaff(coachId) {
       return request.auth != null && (
         request.auth.uid == coachId
+        || (profile().role == 'assistant' && profile().coachId == coachId
+            && firestore.get(/databases/(default)/documents/coaches/$(coachId)/staff/$(request.auth.uid)).data.get('active', false) == true)
+      );
+    }
+    function canAccess(coachId, sid) {
+      return request.auth != null && (
+        isStaff(coachId)
         || (profile().role == 'student' && profile().coachId == coachId && profile().studentId == sid)
       );
     }
@@ -16,11 +23,11 @@ service firebase.storage {
     // Videoteca del profe: la ven todos sus alumnos habilitados, solo el profe sube y borra.
     match /coaches/{coachId}/library/{file} {
       allow read: if request.auth != null && (
-        request.auth.uid == coachId
+        isStaff(coachId)
         || (profile().role == 'student' && profile().coachId == coachId
             && firestore.get(/databases/(default)/documents/coaches/$(coachId)/students/$(profile().studentId)).data.get('blocked', false) != true)
       );
-      allow create, update: if request.auth != null && request.auth.uid == coachId
+      allow create, update: if isStaff(coachId)
         && request.resource.size < 300 * 1024 * 1024
         && (request.resource.contentType.matches('video/.*') || request.resource.contentType.matches('image/.*'));
       allow delete: if request.auth != null && request.auth.uid == coachId;
@@ -36,10 +43,11 @@ service firebase.storage {
     match /coaches/{coachId}/students/{sid}/{kind}/{file} {
       allow read: if canAccess(coachId, sid);
       allow create: if canAccess(coachId, sid)
-        && kind in ['meals', 'technique', 'avatar']
+        && kind in ['meals', 'technique', 'avatar', 'progress', 'chat']
         && request.resource.size < 50 * 1024 * 1024
         && (request.resource.contentType.matches('image/.*') || request.resource.contentType.matches('video/.*'));
-      allow delete: if request.auth != null && request.auth.uid == coachId;
+      // El profe/ayudante borra cualquiera; el alumno, sus fotos de progreso.
+      allow delete: if isStaff(coachId) || (canAccess(coachId, sid) && kind == 'progress');
     }
   }
 }

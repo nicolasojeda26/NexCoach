@@ -1,21 +1,18 @@
 import React, { useState } from 'react';
 import {
-  TrendingUp,
   Dumbbell,
   Calculator,
   Plus,
-  Flame,
-  Award,
   Layers,
   ArrowUpRight,
   Zap,
-  Target,
-  Sparkles,
-  BarChart3,
   LineChart
 } from 'lucide-react';
 import EditRecordModal from '../components/EditRecordModal';
-import { Edit2 } from 'lucide-react';
+import LoadHistoryCard from '../components/LoadHistoryCard';
+import {
+  Edit2
+} from 'lucide-react';
 import { getLifts, strengthTotal, getStudentPrefs, toUnit, unitLabel } from '../domain/custom';
 
 export default function StrengthProgressView({ appState, onAddStrengthLog, currentRole, onUpdateRecord, onDeleteRecord }) {
@@ -148,6 +145,8 @@ export default function StrengthProgressView({ appState, onAddStrengthLog, curre
           )}
         </div>
       </div>
+
+      <LoadHistoryCard workoutLogs={appState.scoped.workoutLogs} units={units} U={U} />
 
       {DATA_EMPTY ? (
         <div className="p-6 rounded-3xl bg-obsidian-card/90 border border-dashed border-slate-700 text-center space-y-2">

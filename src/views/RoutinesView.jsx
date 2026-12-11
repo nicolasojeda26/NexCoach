@@ -1,18 +1,10 @@
 import React, { useState } from 'react';
 import {
-  Calendar,
   Dumbbell,
   Play,
-  Flame,
-  CheckCircle,
   Plus,
   Layers,
-  ChevronRight,
   Sparkles,
-  Clock,
-  Zap,
-  Activity,
-  Video,
   Edit2,
   Copy,
   Trash2,

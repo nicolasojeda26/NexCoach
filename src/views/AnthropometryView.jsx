@@ -3,17 +3,16 @@ import {
   Ruler,
   TrendingDown,
   TrendingUp,
-  Scale,
   Plus,
   Sparkles,
   BarChart3,
   LineChart,
-  Calendar,
-  Layers,
-  ArrowRight
+  Layers
 } from 'lucide-react';
 import EditRecordModal from '../components/EditRecordModal';
-import { Edit2 } from 'lucide-react';
+import {
+  Edit2
+} from 'lucide-react';
 import { getMeasureFields, GOAL_LABELS } from '../domain/custom';
 
 export default function AnthropometryView({ appState, onAddMeasurement, currentRole, onUpdateRecord, onDeleteRecord }) {

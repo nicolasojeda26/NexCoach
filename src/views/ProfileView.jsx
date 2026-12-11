@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import LegalLinks from '../components/LegalLinks';
 import { UserCircle2, Camera, KeyRound, Dumbbell, Video, Utensils, Ruler, MessageCircle, LogOut, SlidersHorizontal, ClipboardList } from 'lucide-react';
 import { getStudentPrefs, FONT_SCALES, HOME_CARDS, getStudentFields } from '../domain/custom';
 import Avatar from '../components/Avatar';
@@ -187,6 +188,7 @@ export default function ProfileView({ appState, mode, user, onSaveProfile, uploa
           )}
         </section>
       )}
+      <LegalLinks className="pt-2" />
     </div>
   );
 }

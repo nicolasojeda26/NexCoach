@@ -10,12 +10,8 @@ import {
   Moon,
   CheckCircle2,
   Circle,
-  Plus,
-  Minus,
   Camera,
-  Flame,
   Sparkles,
-  Award,
   Edit2,
   Trash2,
   X

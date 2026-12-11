@@ -1,5 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Timer, Play, Pause, RotateCcw, Volume2, Plus, Minus, Bell } from 'lucide-react';
+import {
+  Timer,
+  Play,
+  Pause,
+  RotateCcw,
+  Plus,
+  Minus
+} from 'lucide-react';
 import { vibrate } from '../platform/native';
 
 // Un único AudioContext reutilizado: los navegadores limitan la cantidad de contextos

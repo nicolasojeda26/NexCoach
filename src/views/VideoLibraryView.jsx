@@ -1,5 +1,17 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Video, Play, Search, Lightbulb, Plus, Edit2, Upload, Link2, X, Loader2, Trash2 } from 'lucide-react';
+import {
+  Video,
+  Play,
+  Search,
+  Lightbulb,
+  Plus,
+  Edit2,
+  Upload,
+  Link2,
+  X,
+  Loader2,
+  Trash2
+} from 'lucide-react';
 import { getYouTubeId, todayISO } from '../utils/helpers';
 import { videoThumbnail } from '../utils/media';
 import { newId } from '../domain/model';

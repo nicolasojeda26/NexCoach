@@ -5,7 +5,7 @@ import { NAV_ICONS, navBadges } from './navIcons';
 
 export default function Sidebar({ currentTab, setCurrentTab, currentRole, appState, onOpenReport, onOpenBadges }) {
   // Secciones según lo que configuró el profe (prendidas, nombre y orden).
-  const items = getNavModules(appState.coach, currentRole);
+  const items = getNavModules(appState.coach, currentRole, { assistant: appState.isAssistant });
   const badges = navBadges(appState, currentRole);
   const showReport = isExtraEnabled(appState.coach, 'report');
   const showBadges = isExtraEnabled(appState.coach, 'badges');

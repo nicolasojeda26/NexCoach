@@ -4,18 +4,12 @@ import {
   CreditCard,
   Dumbbell,
   TrendingUp,
-  AlertCircle,
-  CheckCircle2,
-  Calendar,
   Flame,
   ArrowRight,
   Play,
   HeartPulse,
-  Sparkles,
   Zap,
   Award,
-  Clock,
-  ShieldCheck,
   ChevronRight,
   Trash2
 } from 'lucide-react';
@@ -28,7 +22,7 @@ export default function DashboardView({ appState, setCurrentTab, setSelectedVide
   // Qué tarjetas ve el alumno (las elige el profe y el alumno puede ocultar algunas).
   const cards = getHomeCards(appState.coach, currentStudent);
   const show = (id) => currentRole === 'coach' || cards.has(id);
-  const enabledTabs = new Set(getNavModules(appState.coach, currentRole).map(m => m.id));
+  const enabledTabs = new Set(getNavModules(appState.coach, currentRole, { assistant: appState.isAssistant }).map(m => m.id));
   const brand = getBranding(appState.coach);
   const lifts = getLifts(appState.coach);
   const scoped = appState.scoped;

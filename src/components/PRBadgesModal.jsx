@@ -6,8 +6,6 @@ import {
   Flame,
   Sparkles,
   Zap,
-  CheckCircle2,
-  TrendingUp,
   Dumbbell
 } from 'lucide-react';
 import confetti from 'canvas-confetti';

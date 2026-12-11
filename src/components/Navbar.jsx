@@ -4,7 +4,7 @@ import { UserCheck, ShieldCheck, Flame, RotateCcw, LogOut, Cloud } from 'lucide-
 
 export default function Navbar({
   currentRole, setCurrentRole, appState, onResetData, onOpenBadges,
-  activeStudentId, onChangeStudent, mode, user, onSignOut, onExitDemo
+  activeStudentId, onChangeStudent, mode, user, onSignOut, onExitDemo, bell
 }) {
   const pendingPayments = appState.payments.filter(p => p.status === 'pending' || p.status === 'overdue');
   const streak = appState.progress?.streakWeeks || 0;
@@ -78,6 +78,8 @@ export default function Navbar({
               Iniciar sesión
             </button>
           )}
+
+          {bell}
 
           {onResetData && (
             <button

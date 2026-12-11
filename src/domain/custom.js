@@ -55,17 +55,22 @@ export const MODULES = [
   { id: 'workout', label: 'Entrenar Hoy', short: 'Entrenar', icon: 'Dumbbell', roles: ['coach', 'student'], highlight: true },
   { id: 'routines', label: 'Rutinas & Mesociclos', studentLabel: 'Mi Rutina', short: 'Rutina', icon: 'CalendarDays', roles: ['coach', 'student'] },
   { id: 'feedback', label: 'Corrección de Video', short: 'Técnica', icon: 'MessageSquare', roles: ['coach', 'student'] },
+  { id: 'messages', label: 'Mensajes', short: 'Mensajes', icon: 'MessageCircle', roles: ['coach', 'student'] },
+  { id: 'calendar', label: 'Calendario', short: 'Agenda', icon: 'CalendarCheck', roles: ['coach', 'student'] },
+  { id: 'classes', label: 'Clases Grupales', short: 'Clases', icon: 'CalendarClock', roles: ['coach', 'student'] },
   { id: 'habits', label: 'Hábitos & Nutrición', short: 'Hábitos', icon: 'Droplets', roles: ['coach', 'student'] },
   { id: 'anthropometry', label: 'Medidas Corporales', studentLabel: 'Mis Medidas', short: 'Medidas', icon: 'Ruler', roles: ['coach', 'student'] },
   { id: 'strength', label: 'Fuerza & Kilos Movidos', studentLabel: 'Fuerza & RMs', short: 'Fuerza', icon: 'TrendingUp', roles: ['coach', 'student'] },
+  { id: 'photos', label: 'Fotos de Progreso', studentLabel: 'Mis Fotos', short: 'Fotos', icon: 'Camera', roles: ['coach', 'student'] },
   { id: 'videos', label: 'Videoteca de Técnica', short: 'Videos', icon: 'Video', roles: ['coach', 'student'] },
   { id: 'exercises', label: 'Biblioteca de Ejercicios', short: 'Ejercicios', icon: 'BookOpen', roles: ['coach', 'student'] },
-  { id: 'payments', label: 'Control de Pagos', studentLabel: 'Mi Cuota', short: 'Pagos', studentShort: 'Mi Cuota', icon: 'CreditCard', roles: ['coach', 'student'], locked: true },
+  { id: 'payments', label: 'Control de Pagos', studentLabel: 'Mi Cuota', short: 'Pagos', studentShort: 'Mi Cuota', icon: 'CreditCard', roles: ['coach', 'student'], locked: true, ownerOnly: true },
+  { id: 'business', label: 'Panel de Caja', short: 'Caja', icon: 'BarChart3', roles: ['coach'], coachOnly: true, ownerOnly: true },
   { id: 'templates', label: 'Plantillas de Rutina', short: 'Plantillas', icon: 'Layers', roles: ['coach'], coachOnly: true },
   { id: 'students', label: 'Fichas de Alumnos', short: 'Alumnos', icon: 'Users', roles: ['coach'], coachOnly: true, locked: true },
-  { id: 'users', label: 'Usuarios y Accesos', short: 'Usuarios', icon: 'ShieldCheck', roles: ['coach'], coachOnly: true, locked: true },
-  { id: 'settings', label: 'Configuración', short: 'Ajustes', icon: 'Settings', roles: ['coach'], coachOnly: true, locked: true },
-  { id: 'customize', label: 'Personalizar App', short: 'Personalizar', icon: 'Palette', roles: ['coach'], coachOnly: true, locked: true },
+  { id: 'users', label: 'Usuarios y Accesos', short: 'Usuarios', icon: 'ShieldCheck', roles: ['coach'], coachOnly: true, locked: true, ownerOnly: true },
+  { id: 'settings', label: 'Configuración', short: 'Ajustes', icon: 'Settings', roles: ['coach'], coachOnly: true, locked: true, ownerOnly: true },
+  { id: 'customize', label: 'Personalizar App', short: 'Personalizar', icon: 'Palette', roles: ['coach'], coachOnly: true, locked: true, ownerOnly: true },
   { id: 'profile', label: 'Mi Perfil', short: 'Perfil', icon: 'UserCircle2', roles: ['student'], locked: true }
 ];
 
@@ -83,7 +88,10 @@ const DEFAULT_PINNED = {
 
 // Configuración de módulos del profe: { [id]: { enabled, label, order, pinned } }.
 // Devuelve la lista final para un rol, ya ordenada y con nombres.
-export function getNavModules(coach, role) {
+// Secciones que un ayudante del profe no puede ver (plata, cuentas y configuración).
+export const OWNER_ONLY_TABS = new Set(['payments', 'business', 'users', 'settings', 'customize']);
+
+export function getNavModules(coach, role, { assistant = false } = {}) {
   const conf = coach?.modules || {};
   const pinnedDefault = DEFAULT_PINNED[role] || [];
   return MODULES
@@ -102,6 +110,7 @@ export function getNavModules(coach, role) {
       };
     })
     .filter(m => m.roles.includes(role))
+    .filter(m => !(assistant && OWNER_ONLY_TABS.has(m.id)))
     .filter(m => m.enabled)
     .sort((a, b) => a.order - b.order);
 }

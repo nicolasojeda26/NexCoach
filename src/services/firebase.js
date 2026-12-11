@@ -166,6 +166,56 @@ export async function signUpStudent({ email, password, code }) {
   }
 }
 
+// Alta de ayudante (otro entrenador del equipo) con el código que le pasó el profe.
+export async function signUpAssistant({ name, email, password, code }) {
+  const f = await loadFirebase();
+  const cleanCode = code.trim().toUpperCase();
+  const cred = await f.createUserWithEmailAndPassword(f.auth, email.trim(), password);
+  try {
+    const inviteRef = f.doc(f.db, 'invites', cleanCode);
+    const invite = await f.getDoc(inviteRef);
+    if (!invite.exists() || invite.data().kind !== 'staff') throw Object.assign(new Error('El código de ayudante no existe.'), { code: 'invite/not-found' });
+    const data = invite.data();
+    if (data.usedBy) throw Object.assign(new Error('Ese código ya fue usado. Pedile uno nuevo al profe.'), { code: 'invite/used' });
+    const batch = f.writeBatch(f.db);
+    batch.update(inviteRef, { usedBy: cred.user.uid, usedAt: f.serverTimestamp() });
+    batch.set(f.doc(f.db, 'users', cred.user.uid), {
+      role: 'assistant', coachId: data.coachId, inviteCode: cleanCode, email: email.trim(), createdAt: f.serverTimestamp()
+    });
+    batch.set(f.doc(f.db, 'coaches', data.coachId, 'staff', cred.user.uid), {
+      name: (name || data.name || '').trim(), email: email.trim(), active: true, inviteCode: cleanCode, createdAt: new Date().toISOString()
+    });
+    await batch.commit();
+    return cred.user;
+  } catch (e) {
+    await cred.user.delete().catch(() => {});
+    throw e;
+  }
+}
+
+export async function createStaffInvite(coachId, name) {
+  const f = await loadFirebase();
+  const code = randomCode();
+  await f.setDoc(f.doc(f.db, 'invites', code), { coachId, kind: 'staff', name: name || '', usedBy: null, createdAt: f.serverTimestamp() });
+  return code;
+}
+
+// Guarda el dispositivo para recibir notificaciones push.
+export async function savePushToken(coachId, token, { uid, studentId, role, platform }) {
+  const f = await loadFirebase();
+  await f.setDoc(f.doc(f.db, 'coaches', coachId, 'pushTokens', token.slice(0, 1400).replace(/\//g, '_')), {
+    token, uid, studentId: studentId || null, role, platform, updatedAt: new Date().toISOString()
+  });
+}
+
+// Reporte de error (lo ve Litoral.dev en la consola de Firebase).
+export async function sendErrorReport(report) {
+  const f = await loadFirebase();
+  const uid = f.auth.currentUser?.uid;
+  if (!uid) return;
+  await f.addDoc(f.collection(f.db, 'errorReports'), { ...report, uid, createdAt: new Date().toISOString() });
+}
+
 // Código de 8 caracteres sin letras/números que se confunden (0/O, 1/I).
 function randomCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -210,7 +260,7 @@ export async function subscribeState(profile, onState, onError) {
 
   // Contenido que el alumno bloqueado por cuota impaga no puede leer (las reglas lo rechazan):
   // se escucha solo mientras está habilitado y se vuelve a escuchar cuando paga.
-  const GATED = ['mesocycles', 'videoLibrary', 'exercises'];
+  const GATED = ['mesocycles', 'videoLibrary', 'exercises', 'classes'];
   const gatedUnsubs = {};
   let lastBlocked = null;
   const listen = (col) => {
@@ -243,6 +293,9 @@ export async function subscribeState(profile, onState, onError) {
       return;
     }
     if (role === 'student' && col === 'routineTemplates') { mark(col); return; }
+    // Solo el profe ve la lista de ayudantes; los ayudantes no ven cuotas.
+    if (col === 'staff' && role !== 'coach') { mark(col); return; }
+    if (col === 'payments' && role === 'assistant') { mark(col); return; }
     if (role === 'student' && GATED.includes(col)) return; // los maneja setGated
     unsubs.push(listen(col));
   });

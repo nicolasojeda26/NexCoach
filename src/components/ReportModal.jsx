@@ -6,14 +6,9 @@ import { BrandMark } from './Logo';
 import {
   X,
   Printer,
-  Download,
-  Dumbbell,
   Award,
   CheckCircle2,
   TrendingUp,
-  Calendar,
-  Sparkles,
-  HeartPulse,
   Ruler
 } from 'lucide-react';
 

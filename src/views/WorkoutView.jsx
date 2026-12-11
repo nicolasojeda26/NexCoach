@@ -3,19 +3,17 @@ import {
   CheckCircle2,
   Circle,
   Play,
-  Timer,
   Flame,
   Award,
-  RotateCcw,
-  Sparkles,
-  ChevronRight,
-  HeartPulse,
-  Plus,
-  Minus,
   Clock
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
-import { todayISO } from '../utils/helpers';
+import { todayISO, formatDate } from '../utils/helpers';
+import { loadHistory, suggestLoad, parseKg } from '../domain/loads';
+import { getStudentPrefs, toUnit, fromUnit, unitLabel } from '../domain/custom';
+import {
+  TrendingUp
+} from 'lucide-react';
 
 // Progreso de la sesión en curso guardado en el dispositivo, para no perderlo
 // si la alumna cambia de pestaña o se le bloquea el celular en pleno entrenamiento.
@@ -97,20 +95,27 @@ function WorkoutSession({ appState, setSelectedVideo, activeWorkoutDay, mesoName
     }));
   };
 
+  // Unidad que eligió el alumno (las cargas se guardan siempre en kg).
+  const units = getStudentPrefs(appState.activeStudent).units;
+  const U = unitLabel(units);
+  const logs = appState.scoped.workoutLogs || [];
+  const historyOf = (ex) => loadHistory(logs, ex.name);
+
+  // Carga inicial: la que usó la última vez; si nunca lo hizo, la que indicó el profe.
   const getWeightNumber = (ex) => {
     const custom = weightsUsed[ex.id];
     if (custom !== undefined) return custom;
-    // parse initial weight from string like "40 kg"
-    const match = String(ex.defaultWeight).match(/([0-9.]+)/);
-    return match ? parseFloat(match[1]) : 20;
+    const h = historyOf(ex);
+    if (h.length) return h[h.length - 1].kg;
+    const kg = parseKg(ex.defaultWeight);
+    return kg ?? 0;
   };
+  const setWeight = (exId, kg) => setWeightsUsed(prev => ({ ...prev, [exId]: Math.max(0, Math.round(kg * 100) / 100) }));
 
+  // Los botones suman en la unidad del alumno (1/5 kg o 1/5 lb).
   const adjustWeight = (exId, delta, currentVal) => {
-    const next = Math.max(0, currentVal + delta);
-    setWeightsUsed(prev => ({
-      ...prev,
-      [exId]: next
-    }));
+    const display = toUnit(currentVal, units) + delta;
+    setWeight(exId, fromUnit(Math.max(0, display), units));
   };
 
   const handleFinishWorkout = () => {
@@ -137,9 +142,14 @@ function WorkoutSession({ appState, setSelectedVideo, activeWorkoutDay, mesoName
   };
 
   const handleSaveAndExit = () => {
+    // Se guarda la carga y las series hechas de cada ejercicio trabajado (alimenta el historial).
     const loads = {};
+    const done = {};
     currentDay.blocks.forEach(b => b.exercises.forEach(ex => {
-      if (weightsUsed[ex.id] !== undefined) loads[ex.name] = weightsUsed[ex.id];
+      const sets = Array.from({ length: b.rounds }).filter((_, r) => completedSets[`${ex.id}-${r}`]).length;
+      if (!sets && weightsUsed[ex.id] === undefined) return;
+      loads[ex.name] = getWeightNumber(ex);
+      done[ex.name] = { sets, total: b.rounds };
     }));
     onSaveSession?.({
       id: `session-${Date.now()}`,
@@ -152,7 +162,8 @@ function WorkoutSession({ appState, setSelectedVideo, activeWorkoutDay, mesoName
       completedSets: completedCount,
       totalSets: totalRounds,
       rpe: rpeScore,
-      loads
+      loads,
+      done
     });
     try { localStorage.removeItem(sessionKey(currentDay.id)); } catch (e) { /* noop */ }
     onExit?.();
@@ -281,10 +292,14 @@ function WorkoutSession({ appState, setSelectedVideo, activeWorkoutDay, mesoName
               {block.exercises.map((ex, eIdx) => {
                 const video = appState.videoLibrary.find(v => v.id === ex.videoId);
                 const currentWeight = getWeightNumber(ex);
+                const hist = historyOf(ex);
+                const last = hist[hist.length - 1];
+                const sug = suggestLoad(hist);
 
                 return (
                   <div
                     key={ex.id}
+                    data-testid="exercise-card"
                     className="p-3.5 rounded-2xl bg-slate-950/80 border border-slate-800/80 flex flex-col gap-3 shadow-md"
                   >
                     {/* Header with Title and Video Button */}
@@ -322,36 +337,56 @@ function WorkoutSession({ appState, setSelectedVideo, activeWorkoutDay, mesoName
                         <button
                           onClick={() => adjustWeight(ex.id, -5, currentWeight)}
                           className="px-2 py-1 rounded-lg bg-slate-800 text-slate-300 font-bold active:scale-90 text-[10px]"
-                          title="-5 kg"
+                          title={`-5 ${U}`}
                         >
                           -5
                         </button>
                         <button
                           onClick={() => adjustWeight(ex.id, -1, currentWeight)}
                           className="px-2 py-1 rounded-lg bg-slate-800 text-slate-300 font-bold active:scale-90 text-[10px]"
-                          title="-1 kg"
+                          title={`-1 ${U}`}
                         >
                           -1
                         </button>
-                        <span className="min-w-[64px] text-center font-black text-xs sm:text-sm text-emerald-400 px-1">
-                          {currentWeight} kg
+                        <span className="min-w-[64px] text-center font-black text-xs sm:text-sm text-emerald-400 px-1" data-testid="load-value">
+                          {toUnit(currentWeight, units)} {U}
                         </span>
                         <button
                           onClick={() => adjustWeight(ex.id, 1, currentWeight)}
                           className="px-2 py-1 rounded-lg bg-slate-800 text-slate-300 font-bold active:scale-90 text-[10px]"
-                          title="+1 kg"
+                          title={`+1 ${U}`}
                         >
                           +1
                         </button>
                         <button
                           onClick={() => adjustWeight(ex.id, 5, currentWeight)}
                           className="px-2 py-1 rounded-lg bg-slate-800 text-slate-300 font-bold active:scale-90 text-[10px]"
-                          title="+5 kg"
+                          title={`+5 ${U}`}
                         >
                           +5
                         </button>
                       </div>
                     </div>
+
+                    {/* Historial y sugerencia de carga */}
+                    {last && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] -mt-1" data-testid="load-history">
+                        <span className="text-slate-400">
+                          Última vez: <strong className="text-slate-200">{toUnit(last.kg, units)} {U}</strong> · {formatDate(last.date)}
+                          {last.total ? ` · ${last.sets}/${last.total} series` : ''}
+                        </span>
+                        {sug && (sug.kg !== currentWeight ? (
+                          <button onClick={() => setWeight(ex.id, sug.kg)} title={sug.reason} data-testid="load-suggestion"
+                            className={`flex items-center gap-1 px-2 py-1 rounded-lg border font-bold ${sug.dir === 'up' ? 'border-volt/40 text-volt bg-volt/10' : 'border-amber-500/40 text-amber-300 bg-amber-500/10'}`}>
+                            <TrendingUp className="w-3 h-3" aria-hidden="true" />Sugerido: {toUnit(sug.kg, units)} {U}
+                          </button>
+                        ) : (
+                          <span title={sug.reason} data-testid="load-suggestion" className="px-2 py-1 rounded-lg border border-slate-700 text-slate-300 font-bold">
+                            {sug.dir === 'same' ? 'Mantené la carga' : 'Carga sugerida ✓'}
+                          </span>
+                        ))}
+                      </div>
+                    )}
 
                     {/* Series Touch Targets */}
                     <div>
